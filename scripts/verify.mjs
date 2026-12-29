@@ -23,8 +23,8 @@ const steps = [
   { name: "platform guard", cmd: "sh", args: ["scripts/check-platform-leaks.sh"] },
   { name: "web tests", cmd: "npm", args: ["run", "test:web"] },
   { name: "frontend build", cmd: "./node_modules/.bin/vite", args: ["build"] },
-  { name: "rust clippy", cmd: "cargo", args: ["clippy", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--", "-D", "warnings"] },
-  { name: "rust tests", cmd: "cargo", args: ["test", "--manifest-path", "src-tauri/Cargo.toml"] },
+  { name: "rust clippy", cmd: "cargo", args: ["clippy", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--", "-D", "warnings"] },
+  { name: "rust tests", cmd: "cargo", args: ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml"] },
 ];
 
 if (withUi) steps.push({ name: "webkit ui smoke", cmd: "node", args: ["scripts/test-ui.mjs"] });

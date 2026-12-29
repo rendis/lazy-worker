@@ -2,7 +2,7 @@ name: Packages
 
 on:
   push:
-    branches: ['ci-packages-*', 'ci/desktop-release']
+    branches: ['ci-packages-*']
   workflow_dispatch:
 
 permissions:

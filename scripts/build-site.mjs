@@ -45,11 +45,11 @@ function build() {
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${SITE_URL}</loc>\n    <lastmod>${lastmod}</lastmod>\n  </url>\n</urlset>\n`,
   );
 
-  // Inject the current app version from package.json into index.html.
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  // Public downloads follow the published channel. Local previews use the working version.
+  const version = process.env.SITE_VERSION ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const indexPath = join(out, "index.html");
-  if (existsSync(indexPath) && pkg.version) {
-    const html = readFileSync(indexPath, "utf8").replaceAll("{{VERSION}}", `v${pkg.version}`).replace("{{SYSTEMS}}", () => platformsSection());
+  if (existsSync(indexPath) && version) {
+    const html = readFileSync(indexPath, "utf8").replaceAll("{{VERSION}}", `v${version}`).replace("{{SYSTEMS}}", () => platformsSection());
     writeFileSync(indexPath, html, "utf8");
   }
 

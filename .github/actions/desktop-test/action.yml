@@ -25,8 +25,7 @@ runs:
         TAURI_WEBVIEW_AUTOMATION: 'true'
         WEBKIT_DISABLE_DMABUF_RENDERER: '1'
       run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "$(realpath "$INSTALLER")" xvfb xauth dbus-x11 webkitgtk-webdriver
+        sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "$(realpath "$INSTALLER")" xvfb xauth dbus-x11 webkitgtk-webdriver
         dbus-run-session -- xvfb-run -a node scripts/desktop-ci.mjs
     - name: Install and open the Windows package in WebView2
       if: inputs.system == 'windows'

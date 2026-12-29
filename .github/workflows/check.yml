@@ -2,69 +2,93 @@ name: Check
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci-packages-*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    runs-on: macos-latest
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The checkout is the PR merge commit or the push tip. Releases, manual checks
+      # and pushes whose base is outside the shallow checkout get every native job.
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          native=true
+          if [[ -n "$BASE" && "$GITHUB_REF" != refs/heads/ci-packages-* ]] &&
+             git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' ':(exclude)docs/images'; then
+            native=false
+          fi
+          echo "native=$native" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-          workspaces: |
-            src-tauri
-            scripts/release-verifier
-      # The Meetings helpers build on their own (`src-tauri/build.rs`), out of the folder that rust-cache keeps, and compiling
-      # Whisper and llama.cpp again took most of this job. They are kept whole, because rust-cache would delete the libraries
-      # and the patched sources that `build.rs` unpacks in them. llama.cpp builds again when the folders of its sources are
-      # newer, so those stay too.
-      - id: tools
-        run: echo "id=$( (rustc -vV; xcrun clang --version; xcrun swift --version; sysctl -n machdep.cpu.brand_string) 2>/dev/null | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        with:
-          path: |
-            src-tauri/src/platform/unix/helpers/models/target
-            src-tauri/src/platform/unix/helpers/llm/target
-            src-tauri/src/platform/macos/speakers/helper/.build
-            ~/.cargo/registry/src/*/llama-cpp-sys-2-*
-          key: meetings-helpers-macos-${{ steps.tools.outputs.id }}-${{ hashFiles('src-tauri/build.rs', 'src-tauri/src/platform/unix/helpers/*/Cargo.*', 'src-tauri/src/platform/unix/helpers/*/build.rs', 'src-tauri/src/platform/unix/helpers/*/*.patch', 'src-tauri/src/platform/macos/speakers/helper/Package.swift') }}
-          restore-keys: meetings-helpers-macos-${{ steps.tools.outputs.id }}-
-      # The echo canceller of Meetings builds WebRTC from its own sources.
-      - run: brew install meson ninja
       - run: npm ci
-      # System-specific code stays under src-tauri/src/platform/. The allowlist only shrinks.
       - run: npm run check:platform
-      # The Rust build embeds the frontend, so it comes first.
-      - run: npm run build
+      - run: npm run check
+      - run: npm run test:web
+      - run: npm run site:build
+
+  check:
+    needs: web
+    if: needs.web.outputs.native == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/macos-build
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo check --locked --manifest-path scripts/release-verifier/Cargo.toml
 
   audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.cargo/audit.toml
+            /src-tauri/**/Cargo.lock
+            /scripts/release-verifier/Cargo.lock
       - uses: taiki-e/install-action@cargo-audit
-      # Known advisories in the dependencies fail the check. Warnings such as unmaintained crates do not.
       - run: cargo audit --file src-tauri/Cargo.lock
       - run: cargo audit --file scripts/release-verifier/Cargo.lock
+      - run: cargo audit --file src-tauri/src/platform/unix/helpers/llm/Cargo.lock
+      - run: cargo audit --file src-tauri/src/platform/unix/helpers/models/Cargo.lock
+      - run: cargo audit --file src-tauri/src/platform/linux/speakers/helper/Cargo.lock
 
   check-windows:
+    needs: web
+    if: needs.web.outputs.native == 'true'
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -73,14 +97,19 @@ jobs:
         with:
           cache-on-failure: true
           workspaces: src-tauri
-      - run: npm ci
-      - run: npm run build
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec -- vite build
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
   check-linux:
+    needs: web
+    if: needs.web.outputs.native == 'true'
     runs-on: ubuntu-26.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -101,8 +130,25 @@ jobs:
             ~/.cargo/registry/src/*/llama-cpp-sys-2-*
           key: meetings-helpers-linux-${{ steps.tools.outputs.id }}-${{ hashFiles('src-tauri/build.rs', 'src-tauri/src/platform/unix/helpers/*/Cargo.*', 'src-tauri/src/platform/unix/helpers/*/build.rs', 'src-tauri/src/platform/unix/helpers/*/*.patch', 'src-tauri/src/platform/linux/speakers/helper/Cargo.*', 'src-tauri/src/platform/linux/speakers/helper/*.patch') }}
           restore-keys: meetings-helpers-linux-${{ steps.tools.outputs.id }}-
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev libpipewire-0.3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad libvulkan-dev glslc spirv-headers libclang-dev pkg-config meson ninja-build
-      - run: npm ci
-      - run: npm run build
-      # `.cargo/config.toml` empties `PKG_CONFIG_LIBDIR` for macOS static abseil; restore the system path so Linux finds glib/GTK.
-      - run: PKG_CONFIG_LIBDIR="$(pkg-config --variable pc_path pkg-config)" cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - uses: ./.github/actions/linux-deps
+        timeout-minutes: 8
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec -- vite build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+  # A single required check, even when the changed files are only documentation.
+  ready:
+    if: always()
+    needs: [web, audit, check, check-linux, check-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require each expected result
+        env:
+          EXPECTED: ${{ needs.web.outputs.native == 'false' && 'skipped' || 'success' }}
+        run: |
+          test "${{ needs.web.result }}" = success
+          test "${{ needs.audit.result }}" = success
+          test "${{ needs.check.result }}" = "$EXPECTED"
+          test "${{ needs.check-linux.result }}" = "$EXPECTED"
+          test "${{ needs.check-windows.result }}" = "$EXPECTED"

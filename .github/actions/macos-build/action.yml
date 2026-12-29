@@ -1,0 +1,34 @@
+name: Prepare macOS tests
+description: Restore Rust and Meetings helpers and build the frontend that the app embeds.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+    - uses: Swatinem/rust-cache@v2
+      with:
+        cache-on-failure: true
+        workspaces: |
+          src-tauri
+          scripts/release-verifier
+    # The helpers keep native libraries and patched sources that rust-cache would remove.
+    # llama.cpp also rebuilds when its sources are newer than its build folder.
+    - id: tools
+      shell: bash
+      run: echo "id=$( (rustc -vV; xcrun clang --version; xcrun swift --version; sysctl -n machdep.cpu.brand_string) 2>/dev/null | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6
+      with:
+        path: |
+          src-tauri/src/platform/unix/helpers/models/target
+          src-tauri/src/platform/unix/helpers/llm/target
+          src-tauri/src/platform/macos/speakers/helper/.build
+          ~/.cargo/registry/src/*/llama-cpp-sys-2-*
+        key: meetings-helpers-macos-${{ steps.tools.outputs.id }}-${{ hashFiles('src-tauri/build.rs', 'src-tauri/src/platform/unix/helpers/*/Cargo.*', 'src-tauri/src/platform/unix/helpers/*/build.rs', 'src-tauri/src/platform/unix/helpers/*/*.patch', 'src-tauri/src/platform/macos/speakers/helper/Package.swift') }}
+        restore-keys: meetings-helpers-macos-${{ steps.tools.outputs.id }}-
+    - shell: bash
+      run: |
+        brew install meson ninja
+        npm ci --no-audit --no-fund
+        npm exec -- vite build

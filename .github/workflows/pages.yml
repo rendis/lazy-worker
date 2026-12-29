@@ -4,9 +4,12 @@ on:
   push:
     branches: [main]
     paths:
-      - "package.json"
       - "site/**"
-      - "docs/images/**"
+      - "docs/images/screens/**"
+      - "docs/images/hero.jpg"
+      - "src-tauri/icons/icon.png"
+      - "scripts/ts-loader.mjs"
+      - "src/help/articles.ts"
       - "src/assets/clips/**"
       - "scripts/build-site.mjs"
       - "scripts/site-platforms.mjs"
@@ -17,8 +20,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -26,20 +27,36 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
+      - name: Read the version served by the download links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download channel-beta --pattern latest.json --output - |
+            jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+(-beta[.][0-9]+)?$")) | "SITE_VERSION=\(.)"' >> "$GITHUB_ENV"
+      - run: node --import ./scripts/ts-loader.mjs --test scripts/docs.test.mjs
       - name: Build static site
         run: npm run site:build
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
   deploy:
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -48,4 +65,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

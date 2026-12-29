@@ -16,8 +16,8 @@ const shot = join(output, "screen.png");
 
 // Runs inside the main webview. Stop at setup, before any meeting detection or power settings take effect.
 async function exercise() {
+  const deadline = Date.now() + 45000;
   async function visible(selector) {
-    const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       const element = document.querySelector(selector);
       if (element?.getClientRects().length && !element.disabled && !element.closest("[inert]")) return element;
@@ -47,6 +47,16 @@ async function waitFor(url, ready) {
   throw new Error(`The app did not answer at ${url}`);
 }
 
+// The preference is queued asynchronously. Check native storage before closing the app.
+async function saved() {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (existsSync(preferences) && JSON.parse(readFileSync(preferences, "utf8")).theme === "dark") return;
+    await delay(200);
+  }
+  throw new Error("Theme was not saved.");
+}
+
 async function webview2() {
   const app = spawn(join(process.env.LOCALAPPDATA, "Lazy Worker", "lazy-worker.exe"), [], {
     stdio: "inherit", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
@@ -56,6 +66,7 @@ async function webview2() {
       page.type === "page" && new URL(page.url).hostname === "tauri.localhost" && new URL(page.url).pathname === "/"));
     execFileSync(process.execPath, ["scripts/windows-vm/page.mjs", "9222", shot, `await (${exercise})();`],
       { stdio: "inherit", timeout: 90000 });
+    await saved();
   } finally {
     app.kill();
   }
@@ -76,7 +87,7 @@ async function webkit() {
   try {
     await waitFor(url + "/status", status => status.value.ready);
     const { sessionId } = await request("POST", "/session", {
-      capabilities: { alwaysMatch: { "webkitgtk:browserOptions": { binary: "/usr/bin/lazy-worker", args: [] } } },
+      capabilities: { alwaysMatch: { timeouts: { script: 60000 }, "webkitgtk:browserOptions": { binary: "/usr/bin/lazy-worker", args: [] } } },
     });
     const session = "/session/" + sessionId;
     try {
@@ -84,6 +95,7 @@ async function webkit() {
         script: `const done = arguments[0]; (${exercise})().then(() => done(null), error => done(error.message));`, args: [],
       });
       if (failure) throw new Error(failure);
+      await saved();
     } finally {
       writeFileSync(shot, await request("GET", session + "/screenshot"), "base64");
       await request("DELETE", session);
@@ -95,5 +107,4 @@ async function webkit() {
 
 if (windows) await webview2();
 else await webkit();
-if (JSON.parse(readFileSync(preferences, "utf8")).theme !== "dark") throw new Error("Theme was not saved.");
 console.log("The installed app navigated setup and saved the dark theme.");
