@@ -1,0 +1,76 @@
+name: Packages
+
+on:
+  push:
+    branches: ['ci-packages-*', 'ci/desktop-release']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package ${{ matrix.system }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: windows, arch: x64, runner: windows-2025}
+          - {system: windows, arch: arm64, runner: windows-11-arm}
+          - {system: linux, arch: x64, runner: ubuntu-26.04}
+          - {system: linux, arch: arm64, runner: ubuntu-26.04-arm}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - if: matrix.system == 'linux'
+        uses: ./.github/actions/linux-deps
+        timeout-minutes: 8
+      - run: npm ci --no-audit --no-fund
+      # Keep the release isolated from developer and PR build caches.
+      - id: build
+        run: node scripts/ci-package.mjs ${{ matrix.system }} ${{ matrix.arch }}
+      - name: Check dependencies in a clean Ubuntu image
+        if: matrix.system == 'linux'
+        timeout-minutes: 6
+        run: |
+          test "$(dpkg-deb -f "${{ steps.build.outputs.file }}" Architecture)" = "$(dpkg --print-architecture)"
+          image=$(awk '$1 == "FROM" && $2 ~ /^ubuntu:.*@sha256:/ {print $2}' scripts/linux-packages/Dockerfile)
+          docker run --rm -i "$image" sh -ec '
+            cat > /tmp/lazy-worker.deb
+            apt-get -o Acquire::Retries=3 update
+            apt-get install --simulate /tmp/lazy-worker.deb
+          ' < "${{ steps.build.outputs.file }}"
+      - name: Test the installed app
+        if: matrix.arch == 'x64'
+        uses: ./.github/actions/desktop-test
+        timeout-minutes: 10
+        with:
+          system: ${{ matrix.system }}
+          package: ${{ steps.build.outputs.file }}
+      - name: Save the app window
+        if: always() && matrix.arch == 'x64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.system }}
+          path: ${{ runner.temp }}/desktop-ci/screen.png
+          retention-days: 1
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.system }}-${{ matrix.arch }}
+          path: ${{ steps.build.outputs.file }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

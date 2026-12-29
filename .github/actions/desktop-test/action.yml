@@ -1,0 +1,39 @@
+name: Test the installed desktop app
+description: Start the package on a fresh GitHub-hosted runner and check a setting saved through the native bridge.
+inputs:
+  system:
+    description: linux or windows
+    required: true
+  package:
+    description: Path to the installer
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check the test machine
+      shell: bash
+      env:
+        SYSTEM: ${{ inputs.system }}
+      run: |
+        [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+        [[ "$SYSTEM/$RUNNER_OS" == linux/Linux || "$SYSTEM/$RUNNER_OS" == windows/Windows ]]
+    - name: Install and open the Ubuntu package on a virtual display
+      if: inputs.system == 'linux'
+      shell: bash
+      env:
+        INSTALLER: ${{ inputs.package }}
+        TAURI_WEBVIEW_AUTOMATION: 'true'
+        WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "$(realpath "$INSTALLER")" xvfb xauth dbus-x11 webkitgtk-webdriver
+        dbus-run-session -- xvfb-run -a node scripts/desktop-ci.mjs
+    - name: Install and open the Windows package in WebView2
+      if: inputs.system == 'windows'
+      shell: pwsh
+      env:
+        INSTALLER: ${{ inputs.package }}
+      run: |
+        $installer = Start-Process -FilePath (Resolve-Path $env:INSTALLER).Path -ArgumentList '/S' -Wait -PassThru
+        if ($installer.ExitCode -ne 0) { throw "Installation failed ($($installer.ExitCode))" }
+        node scripts/desktop-ci.mjs
