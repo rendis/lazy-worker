@@ -132,18 +132,24 @@ func runHost(bundle: String, path: String?, size: (Int, Int), automatic: Bool) {
                 onCleanup { made.letGo() }
                 try await made.captureDisplay()
             } else {
-                // Each program gives its displays an identity of their own, so two applications shown at once are two displays.
-                let serial = (UInt32(truncatingIfNeeded: getpid()) & 0x3fff_ffff) << 1
-                var screen = VirtualScreen(width: size.0, height: size.1, serial: serial | 1)
+                // One host per process. Keep the lock through window restoration and process exit.
+                let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                            appropriateFor: nil, create: true)
+                    .appendingPathComponent("com.rendis.lazyworker.mirror-slots", isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                let pair = directory.path.withCString { LWReserveHostDisplays($0) }
+                guard pair.fd >= 0 else { fail("no available virtual display pair") }
+                var screen = VirtualScreen(width: size.0, height: size.1, serial: pair.primary)
                 guard screen != nil else { fail("no virtual display") }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
                 var online: UInt32 = 0
-                CGGetOnlineDisplayList(0, nil, &online)
+                guard CGGetOnlineDisplayList(0, nil, &online) == .success, online > 0 else { fail("cannot count displays") }
                 if online == 1 {
                     // A device with no screen: the first display takes the place of the main one, with the Spaces
                     // that were there, and the app gets a second one with a Space of its own.
                     made.screens.append(screen!)
-                    guard let second = VirtualScreen(width: size.0, height: size.1, serial: serial + 2) else { fail("no second virtual display") }
+                    guard let second = VirtualScreen(width: size.0, height: size.1, serial: pair.desk) else { fail("no second virtual display") }
                     screen = second
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     note("no screen here, a desk display was made")

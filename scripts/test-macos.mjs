@@ -166,6 +166,17 @@ async function main() {
     return "_ssh._tcp browse ok";
   });
 
+  await check("App Mirror display identities without creating displays", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lw-display-slots-"));
+    try {
+      const binary = join(dir, "test");
+      runCmd("xcrun", ["clang", "-Wall", "-Wextra", "-Werror", "src-tauri/native/mirror/DisplaySlotsTests.c", "-o", binary], { cwd: root });
+      return runCmd(binary, [dir], { timeout: 60000 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await check("Swift capture classification rules (test:capture)", () => {
     runCmd("sh", [join(root, "scripts", "test-capture.sh")], { cwd: root });
     return "ClassifyTests passed";

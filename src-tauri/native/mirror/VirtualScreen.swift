@@ -9,7 +9,7 @@ final class VirtualScreen {
     /// True when this system has the private class at all.
     static var available: Bool { NSClassFromString("CGVirtualDisplay") != nil }
 
-    init?(width: Int, height: Int, serial: UInt32 = 1) {
+    init?(width: Int, height: Int, serial: UInt32) {
         guard VirtualScreen.available else { return nil }
         let main = CGMainDisplayID()
         let descriptor = CGVirtualDisplayDescriptor()
@@ -29,18 +29,21 @@ final class VirtualScreen {
         guard display.apply(settings) else { return nil }
         self.display = display
         for _ in 0..<40 where CGDisplayIsOnline(display.displayID) == 0 || CGDisplayBounds(display.displayID).width == 0 { usleep(50_000) }
+        guard CGDisplayIsOnline(display.displayID) != 0, CGDisplayBounds(display.displayID).width > 0 else { return nil }
         // The display the person sees stays the main one (the one at 0,0); the new one goes to the right of every
         // other display, so two applications shown at once never get the same place.
         var count: UInt32 = 0
-        var online = [CGDirectDisplayID](repeating: 0, count: 32)
-        CGGetOnlineDisplayList(32, &online, &count)
-        let edge = online.prefix(Int(count)).filter { $0 != display.displayID }.map { CGDisplayBounds($0).maxX }.max() ?? CGDisplayBounds(main).width
+        var online = [CGDirectDisplayID](repeating: 0, count: 128)
+        guard CGGetOnlineDisplayList(128, &online, &count) == .success, count > 0 else { return nil }
+        let edge = online.prefix(Int(count)).filter { $0 != display.displayID }.map { CGDisplayBounds($0).maxX }.max() ?? 0
         var config: CGDisplayConfigRef?
-        if CGBeginDisplayConfiguration(&config) == .success {
-            CGConfigureDisplayOrigin(config, main, 0, 0)
-            CGConfigureDisplayOrigin(config, display.displayID, Int32(edge), 0)
-            CGCompleteDisplayConfiguration(config, .forSession)
+        guard CGBeginDisplayConfiguration(&config) == .success else { return nil }
+        if (main != 0 && main != display.displayID && CGConfigureDisplayOrigin(config, main, 0, 0) != .success)
+            || CGConfigureDisplayOrigin(config, display.displayID, Int32(edge), 0) != .success {
+            CGCancelDisplayConfiguration(config)
+            return nil
         }
+        guard CGCompleteDisplayConfiguration(config, .forSession) == .success else { return nil }
     }
 
     var bounds: CGRect { CGDisplayBounds(display.displayID) }
