@@ -2,8 +2,8 @@ import type { AccessLevel, CapabilityId } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { type Child, disclosure, fill, h, icon, setAttribute, setText } from "../ui/dom";
 import { fadeText, setHidden } from "../ui/motion";
-import { choiceCard, confirmCard, infoTip, settingRow, switchControl } from "../ui/ui";
-import { grantedBy, joinNames, levelCount, reverseCapability, shortcutOf, withCapability, type Shortcut } from "./level-words";
+import { choiceCard, confirmCard, infoTip, switchControl } from "../ui/ui";
+import { grantedBy, joinNames, levelCount, shortcutOf, withCapability, type Shortcut } from "./level-words";
 
 // What a device may do here, in one panel: two shortcuts, and under them every permission they turn on or off, each with
 // its own switch. The page of a device and the pairing window use the same one. Every change applies at once.
@@ -47,13 +47,12 @@ export type PermissionsPanel = ReturnType<typeof permissionsPanel>;
 /**
  * The panel. `onChange` gets each new level, one after the other, so the last switch the person moved is the one that
  * stays; `onMessages` also runs when the person picks Messages only, which ends Files and Terminal. `question` says what
- * to ask before a level applies. With `fold`, only the shortcuts show and the list opens under them. With `onList`, the
- * list is a screen of its own (`list`) that a row of the panel leads to. `sensitive` is the group of Files and Terminal.
+ * to ask before a level applies. With `fold`, only the shortcuts show and the list opens under them. `sensitive` is the
+ * group of Files and Terminal.
  */
 export function permissionsPanel(t: (key: Message) => string, options: {
   title?: Message;
   fold?: boolean;
-  onList?(): void;
   sensitive: HTMLElement;
   onChange(level: AccessLevel): Promise<void> | void;
   onMessages(): Promise<void> | void;
@@ -67,8 +66,7 @@ export function permissionsPanel(t: (key: Message) => string, options: {
   /** What waits for the answer of the question. */
   let waiting: { level: AccessLevel; messages: boolean } | undefined;
 
-  // A screen of its own has the title in its window.
-  const title = options.title && !options.onList && h("h3");
+  const title = options.title && h("h3");
   const note = h("p", { class: "setting-note" });
   const cards = shortcuts.map(item => {
     const name = h("span");
@@ -94,26 +92,14 @@ export function permissionsPanel(t: (key: Message) => string, options: {
     });
     return { ...item, root, input: toggle.input, words: name, tipNode: tip };
   });
-  const reverseToggle = switchControl({ attributes: { "data-capability": reverseCapability } });
-  const reverseName = h("span");
-  const reverseNote = h("span", { class: "setting-note" });
-  const reverse = settingRow({ icon: "share-2", label: reverseName, note: reverseNote, as: "label", class: "permission-reverse", control: reverseToggle.root });
-  reverseToggle.input.addEventListener("change", () => {
-    if (state) propose(withCapability(state.level, reverseCapability, reverseToggle.input.checked, state.offered), reverseToggle.root, false);
-  });
-
   const count = h("span", { class: "setting-note" });
   const canWords = h("span");
   const foldName = h("strong");
-  const each = h("div", { class: "permission-list" }, ...rows.map(({ root }) => root));
-  const list: Child[] = [each, reverse, options.sensitive];
-  const others = options.onList && settingRow({ as: "button", icon: "sliders-horizontal", label: foldName, note: count, control: icon("chevron-right"), class: "step-row" });
-  others?.addEventListener("click", () => options.onList?.());
-  const listScreen = others && h("section", { class: "permissions-panel" }, each, reverse);
+  const list: Child[] = [h("div", { class: "permission-list" }, ...rows.map(({ root }) => root)), options.sensitive];
   const fold = options.fold ? disclosure({ label: [h("span", { class: "permission-fold-words" }, foldName, count)] }, ...list) : undefined;
   const root = h("section", { class: "permissions-panel" },
-    h("div", { class: "permissions-head" }, title, note), group,
-    ...(others ? [options.sensitive, others] : fold ? [h("div", { class: "permission-fold" }, fold.trigger, fold.root)] : [h("div", { class: "permissions-count" }, canWords, count), ...list]));
+    h("div", { class: "permissions-head" }, title && !fold ? h("div", { class: "permissions-title" }, title, count) : title, note), group,
+    ...(fold ? [h("div", { class: "permission-fold" }, fold.trigger, fold.root)] : title ? list : [h("div", { class: "permissions-count" }, canWords, count), ...list]));
 
   const question = h("span");
   const questionDetail = h("span");
@@ -168,13 +154,13 @@ export function permissionsPanel(t: (key: Message) => string, options: {
   function render(): void {
     if (!state) return;
     const { paused } = state;
-    for (const node of [group, reverse, options.sensitive]) wait(node, paused !== undefined);
+    for (const node of [group, options.sensitive]) wait(node, paused !== undefined);
     for (const row of rows) wait(row.root, paused !== undefined && !(paused.lends && lent.includes(row.id)));
     const { level, offered, recommended, sensitive, sensitiveWords } = state;
     const on = new Set(grantedBy(level, offered));
     const chosen = shortcutOf(level, recommended, sensitive);
     if (title && options.title) setText(title, t(options.title));
-    setText(note, t(fold || others ? "permsFoldNote" : "permsNote"));
+    setText(note, t(fold ? "permsFoldNote" : "permsNote"));
     setAttribute(group, "aria-label", t(options.title ?? "permsHere"));
     for (const item of cards) {
       setText(item.nameNode, t(item.name));
@@ -190,10 +176,6 @@ export function permissionsPanel(t: (key: Message) => string, options: {
       row.root.toggleAttribute("data-on", on.has(row.id));
       if (row.input.checked !== on.has(row.id)) row.input.checked = on.has(row.id);
     }
-    setHidden(reverse, !offered.includes(reverseCapability));
-    setText(reverseName, t("capHubName"));
-    setText(reverseNote, t("capHub"));
-    if (reverseToggle.input.checked !== on.has(reverseCapability)) reverseToggle.input.checked = on.has(reverseCapability);
     const counted = levelCount(t, level, offered, recommended, sensitive);
     setText(canWords, t("permsCan"));
     setText(foldName, t("permsFold"));
@@ -202,8 +184,6 @@ export function permissionsPanel(t: (key: Message) => string, options: {
 
   return {
     root,
-    /** The screen with every permission, when the panel has `onList`. */
-    list: listScreen,
     /** Shows what the app holds now, unless a change of the person is still on its way or waits for an answer. */
     update(next: PermissionsState): void {
       latest = next;

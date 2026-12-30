@@ -562,33 +562,27 @@ async function run() {
       assert(await pane.locator('[data-tab="permissions"]').isEnabled(), "its permissions here stay usable while offline");
       assert(await pane.locator(".device-open").isDisabled(), "Open its Lazy Worker waits while offline");
       await back.click();
-      // Letting another device control this one: a code, what it may do in screens of its own, and a result that stays open.
+      // Letting another device control this one: a code with what it may do beside it, and a result that stays open.
       const connect = p.locator(".pair-window:visible");
       const size = async () => { const box = await connect.boundingBox(); return `${Math.round(box.width)}x${Math.round(box.height)}`; };
       await p.locator("#add-device").click();
       await connect.locator('[data-mode="allow"]').waitFor({ state: "visible", timeout: 5000 });
-      await p.waitForTimeout(300);
-      const first = await size();
       await connect.locator('[data-mode="allow"]').click();
       // The first code says what macOS will ask, in front of the window. The person answers it once.
       const asked = p.locator("#permission-window[data-open]");
       await asked.locator(".action-footer button").click();
       await asked.waitFor({ state: "hidden", timeout: 5000 });
-      await connect.locator(".step-row:visible").first().waitFor({ state: "visible", timeout: 8000 });
-      assert(await size() === first, "the window keeps its size with the code");
-      await connect.locator(".step-row:visible").first().click();
-      await connect.locator(".shortcut-card:visible").first().waitFor({ state: "visible", timeout: 5000 });
+      await connect.locator(".pair-code:visible").waitFor({ state: "visible", timeout: 8000 });
+      await p.waitForTimeout(700);
+      const first = await size();
       assert(await connect.locator(".shortcut-card:visible").count() === 2, "a code comes with two shortcuts");
       assert(await connect.locator('[data-shortcut="recommended"][aria-checked="true"]:visible').count() === 1, "Recommended is chosen until the person picks another");
-      assert(await size() === first, "the window keeps its size with the permissions");
       // A choice of the time of Terminal is drawn over the edge of the window, and is still a press inside it.
       await connect.locator('[data-sensitive="shell"]:visible input').evaluate(node => node.click());
       await connect.locator('[data-sensitive="shell"]:visible .sensitive-duration').click();
       await p.locator(".context-menu .menu-item").last().click();
       await p.waitForTimeout(300);
       assert(await connect.count() === 1, "choosing a time with the mouse keeps the window open");
-      await p.locator("#add-device-back").click();
-      await connect.locator(".pair-code:visible").waitFor({ state: "visible", timeout: 5000 });
       const result = connect.locator(".pair-result:visible .guide-actions");
       await result.waitFor({ state: "visible", timeout: 15000 });
       await p.waitForTimeout(9000);
@@ -631,6 +625,60 @@ async function run() {
       await mutual.evaluate(node => node.click());
       await folded(true);
       assert(!await mutual.isChecked(), "the same switch takes the access back");
+      await ctx.close();
+    }
+    // While a code waits, every permission is in sight beside it, also with Files and Terminal on, and no choice closes the window.
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1040, height: 640 } });
+      const p = await ctx.newPage();
+      attachErrorGuards(p);
+      await p.goto(`${base}/?preview`);
+      await waitForBoot(p);
+      await p.locator('.sidebar [data-view="devices"]').click();
+      await p.locator("#add-device").click();
+      const connect = p.locator(".pair-window:visible");
+      const size = async () => { const box = await connect.boundingBox(); return `${Math.round(box.width)}x${Math.round(box.height)}`; };
+      await connect.locator('[data-mode="allow"]').click();
+      const asked = p.locator("#permission-window[data-open]");
+      await asked.locator(".action-footer button").click();
+      await asked.waitFor({ state: "hidden", timeout: 5000 });
+      await connect.locator(".pair-code:visible").waitFor({ state: "visible", timeout: 8000 });
+      await p.waitForTimeout(700);
+      const first = await size();
+      await connect.locator('[data-sensitive="shell"]:visible input').evaluate(node => node.click());
+      await connect.locator('[data-sensitive="files"]:visible input').evaluate(node => node.click());
+      const choose = p.locator("#files-grant-window[data-open]");
+      await choose.waitFor({ state: "visible", timeout: 5000 });
+      // The widest choice says the most: even so, nothing scrolls to reach the button.
+      for (const scope of [2, 0]) {
+        await choose.locator(".files-choice").first().locator("button").nth(scope).click();
+        await p.waitForTimeout(500);
+        const cut = await choose.locator(".action-body").evaluate(node => node.scrollHeight - node.clientHeight);
+        assert(cut <= 1, `the folders of Files fit their window, ${cut}px are out of sight`);
+      }
+      await choose.locator("button[type=submit]").click();
+      await choose.waitFor({ state: "hidden", timeout: 5000 });
+      assert(await connect.locator(".sensitive-duration:visible").count() === 2, "Files and Terminal are both on");
+      // Every time of both, chosen with the mouse where it is drawn, keeps the window and its code.
+      for (const id of ["files", "shell"]) {
+        const time = connect.locator(".sensitive-row", { has: p.locator(`[data-sensitive="${id}"]`) }).locator(".sensitive-duration");
+        for (let index = 0; index < 4; index += 1) {
+          await time.click();
+          const item = p.locator(".context-menu .menu-item:visible").nth(index);
+          await item.waitFor({ state: "visible", timeout: 5000 });
+          await item.click();
+          await p.waitForTimeout(250);
+          assert(await connect.locator(".pair-code:visible").count() === 1, `time ${index + 1} of ${id} keeps the window open`);
+        }
+      }
+      await p.waitForTimeout(600);
+      assert(await size() === first, "the window keeps its size when permissions change");
+      const room = await connect.evaluate(node => {
+        const body = node.querySelector(".pair-body");
+        return { hidden: body.scrollHeight - body.clientHeight, thin: Math.min(...[...node.querySelectorAll(".sensitive-row")].map(row => row.children[1].getBoundingClientRect().width)) };
+      });
+      assert(room.hidden <= 1, `every permission shows without scrolling, ${room.hidden}px are out of sight`);
+      assert(room.thin > 250, `the words of Files and Terminal keep their room, got ${room.thin}px`);
       await ctx.close();
     }
     // A device that took this one off its list says so once, with the two ways out: pair again, or forget it.
@@ -699,7 +747,7 @@ async function run() {
       await pane.locator('[data-tab="permissions"]').click();
       await pane.locator(".permissions-paused").waitFor({ state: "visible", timeout: 5000 });
       const inert = id => pane.locator(`[data-capability="${id}"]`).evaluate(node => node.closest("[inert]") !== null);
-      for (const id of ["tools", "actions", "screen", "hub"]) assert(await inert(id), `${id} waits while remote access is off`);
+      for (const id of ["tools", "actions", "screen"]) assert(await inert(id), `${id} waits while remote access is off`);
       for (const id of ["passThrough", "providers"]) assert(!await inert(id), `${id} can still be turned off while remote access is off`);
       const internet = pane.locator('[data-capability="passThrough"]');
       assert(await internet.isChecked(), "the internet starts lent");

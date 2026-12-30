@@ -8,8 +8,11 @@ import { fill } from "../ui/fill";
 /** A shortcut turns a set of permissions on or off at once. Neither one is ever chosen by another device. */
 export type Shortcut = "messages" | "recommended";
 
-/** The one that runs in the other direction: that device lends this one its own. It is shown apart and never counted. */
-export const reverseCapability: CapabilityId = "hub";
+/**
+ * The one that lets that device offer this one its internet and providers. The device that lends decides what to lend, and
+ * the person here picks it or not in AI apps, so it is no choice of its own: it comes with every permission but the mailbox.
+ */
+const offering: CapabilityId = "hub";
 
 /** Whether two capability lists hold the same capabilities, in any order. */
 export function sameList(a: readonly CapabilityId[], b: readonly CapabilityId[]): boolean {
@@ -41,7 +44,7 @@ export function levelName(level: AccessLevel, recommended: AccessLevel | undefin
 /** How many permissions are on: `8 of 10 on`, `Custom · 7 of 10 on`, or that all of them are. */
 export function levelCount(t: (key: Message) => string, level: AccessLevel, offered: readonly CapabilityId[], recommended: AccessLevel | undefined, sensitive = false): string {
   if (level.kind === "full") return t("permsAll");
-  const counted = offered.filter(id => id !== reverseCapability);
+  const counted = offered.filter(id => id !== offering);
   return fill(t(shortcutOf(level, recommended, sensitive) ? "permsCount" : "permsCustomCount"), { n: grantedBy(level, counted).length, m: counted.length });
 }
 
@@ -50,12 +53,14 @@ export function joinNames(t: (key: Message) => string, names: string[]): string 
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${t("permsAnd")} ${names[names.length - 1]}`;
 }
 
-/** The level with one capability on or off. Using an application needs the list of them, so the two move together where one needs the other. */
+/** The level with one capability on or off. Using an application needs the list of them, so the two move together where one
+ *  needs the other, and what that device may offer comes and goes with the rest (`offering`). */
 export function withCapability(level: AccessLevel, id: CapabilityId, on: boolean, offered: readonly CapabilityId[]): AccessLevel {
   const list = new Set(grantedBy(level, offered));
   if (on) list.add(id); else list.delete(id);
   if (id === "useApplications" && on) list.add("applications");
   if (id === "applications" && !on) list.delete("useApplications");
+  if ([...list].some(item => item !== "mailbox" && item !== offering)) list.add(offering); else list.delete(offering);
   return { kind: "custom", capabilities: offered.filter(item => list.has(item)) };
 }
 

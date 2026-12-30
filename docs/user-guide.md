@@ -68,7 +68,7 @@ In the app, **Help → Lazy Worker on Windows** tells how to use it there, and *
 It feels the same as controlling another Mac. The difference is who connects: the Windows device opens the link to the Mac and keeps it open. So remote access is turned on at the Mac, and nothing is turned on at Windows.
 
 1. On the Mac, open **Devices → This device → Access** and select **Turn on remote access**. If you skip it, **Connect a device** offers it.
-2. On Windows, open **Devices**, select **Connect a device** and choose **Let another control this one**. It shows a code. The row under it opens **What it may do here**, to change what the Mac may do.
+2. On Windows, open **Devices**, select **Connect a device** and choose **Let another control this one**. It shows a code, and beside it **What it may do here**, to change what the Mac may do.
 3. On the Mac, select **Connect a device**, choose the Windows device and type the code. Both must be on the same network this first time.
 
 It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. If you turn off remote access on the Mac, the Windows device goes offline; its page on the Mac says so, with a button to turn it on again. In the app, **Help → Control a Windows device** has the same steps with pictures.
@@ -253,7 +253,7 @@ To keep something from one computer, open **Devices** on the hub, open the compu
 - A provider server that you add later goes to every computer too, unless you keep it from one.
 - A provider key never leaves the hub. The other computer only sends its requests through the connection.
 - Only the hub changes what it shares. The other computer cannot turn these choices on or off.
-- The hub needs **Lend me its internet and providers** on at the other computer, in the permissions of this one (**Recommended** turns it on). When the person there takes that away, the connections end at once.
+- The other computer has nothing to turn on: it uses what the hub lends, or not, in **AI apps**. Only a computer that leaves the hub nothing but the mailbox (**Messages only**) gets nothing from it. When the person there changes to that, the connections end at once.
 
 - Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
 
@@ -263,7 +263,7 @@ The hub also passes on what the other computers it controls have on. For example
 
 - The hub opens every connection, to the laptop and to the iMac. Neither of them connects to the hub or to the other one.
 - The provider key stays on the iMac. The model names come from the iMac.
-- The hub needs a permission on both computers, in **Its permissions here** of each one: **Use my internet** or **Use my providers** on the iMac, for what it takes from there, and **Lend me its internet and providers** on the laptop. When the iMac turns its permission off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another device ended**.
+- The hub needs **Use my internet** or **Use my providers** in **Its permissions here** of the iMac, for what it takes from there. The laptop has nothing to turn on. When the iMac turns its permission off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another device ended**.
 - To keep it from one computer, open **Its permissions here** on the hub, open the list one by one, and turn its switch off. Each server of another computer shows there with **From iMac, through this device**.
 - A computer never gets its own servers back through the hub.
 
@@ -411,8 +411,8 @@ If remote access is off when you choose **Let another control this one**, the wi
 
 Pairing links two devices with a code that works once. **Connect a device** asks what you want: **Control another device**, or **Let another control this one**. Each answer opens its own screen, with a button to go back. Start on the device you want to control.
 
-1. On that device, open **Devices**, select **Connect a device** and choose **Let another control this one**. For 10 minutes it shows a 6-digit code, with a button beside it that copies it in one click. If the other device does not find this one, **The other device does not find this one** shows the user name and the address to enter there.
-2. The row under the code says what the new device gets. It opens **What it may do here**, with two shortcuts. **Recommended** is for a device of yours: everything except reading meetings, apps in a window, Files and Terminal. It is chosen until you pick the other. **Messages only** is for someone else's device: the mailbox and nothing else. **Change one by one** opens every permission with its switch, and **Files** and **Terminal** under **Sensitive**, which no shortcut turns on. You can change it while the code waits, and only you, here, choose it: the other device never does. The device that pairs gets your last choice: the permissions at once, and Files and Terminal from this device right after the pairing worked.
+1. On that device, open **Devices**, select **Connect a device** and choose **Let another control this one**. For 10 minutes it shows a 6-digit code, with a button beside it that copies it in one click. Under it are the account and the address of this device, to enter there if the other one does not find it.
+2. Beside the code, **What it may do here** has everything the new device gets, with two shortcuts. **Recommended** is for a device of yours: everything except reading meetings, apps in a window, Files and Terminal. It is chosen until you pick the other. **Messages only** is for someone else's device: the mailbox and nothing else. Under them is every permission with its switch, and **Files** and **Terminal** under **Sensitive**, which you turn on yourself. You can change it while the code waits, and only you, here, choose it: the other device never does. The device that pairs gets your last choice: the permissions at once, and Files and Terminal from this device right after the pairing worked.
 3. On the other device, open **Devices**, select **Connect a device** and choose **Control another device**.
 4. Choose the device in the list. The ones that show a code come first, marked **Shows a code**. The others on the network that have Remote Login on come after them, and you can choose them too: a device may show its code without this one seeing it. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
 5. On the same network, the user name of a device that shows a code fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
@@ -446,7 +446,6 @@ A shortcut only turns these switches on or off, and you can change any of them:
 - **Use my internet** and **Use my providers**: use the Shared internet of this device, and its AI servers with their models (the key stays here). For a device that you also control it is the same permission as in **What you lend it**: off in one place is off in the other.
 - **Read my meetings**: read the meetings saved here.
 - **Use apps in a window**: use an app of this device in a window, so it sees it, clicks, and types in it, and can do whatever that app can. A terminal app is used that way only while **Terminal** is also on for that device. Turning it on turns **Open apps** on too, because it needs the list.
-- **Lend me its internet and providers**, on its own line: the other way around. That device shares its own Shared internet and AI servers with this one, as a hub.
 
 When a change takes something away, what used it ends at once: a link to Shared internet or an AI server, the hub's connections, the device's schedules, or what waits in its mailbox. It asks first when the mailbox still holds something.
 

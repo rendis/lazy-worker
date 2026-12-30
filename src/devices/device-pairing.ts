@@ -1,10 +1,9 @@
 import { type ProxyNetwork, type AccessLevel, desktop } from "../bridge/desktop";
 import { type DurationKind, type FilesConfig, type SensitiveId, type SensitiveRow, minutesFor, sensitiveGroup, sensitiveIds, sensitiveLabel, sensitiveRow } from "./device-sensitive";
 import { permissionsPanel, sensitiveSummary } from "./device-permissions";
-import { levelName } from "./level-words";
 import { type Message } from "../i18n/messages";
-import { h, setText, note, icon, setAttribute, fill } from "../ui/dom";
-import { focusShown, hideNow, only, fadeText, setHidden } from "../ui/motion";
+import { h, setText, note, icon, type Child, setAttribute, fill } from "../ui/dom";
+import { hideNow, only, fadeText, setHidden } from "../ui/motion";
 import { actionButton, copyButton, emptyState, settingRow } from "../ui/ui";
 import { askKnown, rememberExplained, wasExplained } from "../ui/permission";
 import { resultPanel, connectVisual } from "../ui/success";
@@ -16,9 +15,6 @@ import type { DevicesContext } from "./device-context";
 /** The least time a loader shows, in milliseconds, so a fast answer never flashes it. */
 const MIN_LOADING = 2000;
 type Stage = "access" | "setup" | "open" | "done";
-/** The screens while a code waits: the code, what the new device may do, every permission, and how to reach this device. */
-type Screen = "code" | "allowed" | "each" | "reach";
-const screenTitles: Record<Screen, Message> = { code: "modeAllow", allowed: "permsWill", each: "permsFold", reach: "pairReachTitle" };
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
 export type PairingApi = {
   accessMissing: () => boolean;
@@ -29,10 +25,6 @@ export type PairingApi = {
   /** Leaves this half. A code that waits ends, so none waits unseen. */
   stopAllow: () => void;
   allowStage: () => Stage;
-  /** The title of the screen that shows. */
-  allowTitle: () => Message;
-  /** Goes one screen back while a code waits. False when the code itself shows, so the window decides. */
-  allowBack: () => boolean;
   renderPairWindow: () => void;
   syncTicker: () => void;
 };
@@ -106,11 +98,8 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     onFolders: id === "files" ? from => chooseFiles(from, sensitive.files ?? store.lastKind("files")) : undefined,
   })])) as Record<SensitiveId, SensitiveRow>;
   const pairSensitive = sensitiveGroup(t, sensitiveIds.map(id => pairRows[id]));
-  /** What the new device gets now, in the row that leads to the choice. */
-  const allowedName = h("span");
-  const allowedWords = h("span", { class: "setting-note" });
   const panel = permissionsPanel(t, {
-    title: "permsWill", onList: () => showScreen("each"), sensitive: pairSensitive.root,
+    title: "permsWill", sensitive: pairSensitive.root,
     onChange: level => {
       grant.level = level;
       renderPairLevel();
@@ -124,12 +113,9 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
 
   function renderPairLevel(): void {
     const on = sensitiveIds.filter(id => sensitive[id] !== undefined);
-    const words = sensitiveSummary(t, sensitiveIds.map(sensitiveLabel), on.map(sensitiveLabel));
-    fadeText(allowedName, fill(t("pairMayDo"), { level: t(levelName(pairingLevel(), ctx.overview?.thisDevice.recommendedLevel, on.length > 0)) }));
-    fadeText(allowedWords, words.charAt(0).toUpperCase() + words.slice(1));
     panel.update({
       level: pairingLevel(), offered: registry().map(({ id }) => id), recommended: ctx.overview?.thisDevice.recommendedLevel ?? { kind: "paired" },
-      sensitive: on.length > 0, sensitiveWords: words,
+      sensitive: on.length > 0, sensitiveWords: sensitiveSummary(t, sensitiveIds.map(sensitiveLabel), on.map(sensitiveLabel)),
     });
     pairSensitive.retranslate();
     for (const id of sensitiveIds) {
@@ -195,45 +181,22 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const codeLine = h("div", { class: "pair-code-line" }, codeText, codeCopy.root);
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
   const accountText = h("dd");
-  const reachText = h("dd", { class: "pair-reach" });
-  const nameText = h("strong");
+  const reachText = h("dd");
+  const nameText = h("dd");
   const timeText = h("span", { class: "pair-time" });
-  const attemptsText = h("span");
-  // The first screen has only the code. What the new device may do, and how to reach this one, wait behind a row each, so
-  // the window keeps its size. The choices can change while the code waits, and the device that pairs gets the last one.
-  const stepRow = (glyph: string, label: HTMLElement, words: HTMLElement | undefined, to: Screen): HTMLElement => {
-    const row = settingRow({ as: "button", icon: glyph, label, note: words, control: icon("chevron-right"), class: "step-row" });
-    row.addEventListener("click", () => showScreen(to));
-    return row;
-  };
-  const allowedRow = stepRow("shield", allowedName, allowedWords, "allowed");
-  const codeScreen = h("div", { class: "pair-code-screen" },
-    h("div", { class: "pair-code-box" },
-      bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeLine, codeHidden,
+  const attemptsText = h("dd");
+  const fact = (label: Message, ...value: Child[]) => [bind(h("dt"), label), ...value];
+  // Everything shows at once, with nothing behind a row: the code and its facts on one side, and what the new device may
+  // do on the other. The choices can change while the code waits, and the device that pairs gets the last one.
+  const openStage = h("div", { class: "pair-step pair-open" },
+    h("div", { class: "pair-code-side" },
+      bind(h("h3"), "pairCodeLabel"), codeLine, codeHidden,
       bind(h("p", { class: "setting-note" }), "pairCodeCopyHint"),
-      // The other device finds one that dials by its name on this network. It needs no account and no address.
-      dials && h("p", { class: "setting-note" }, bind(h("span"), "pairNameLabel"), " ", nameText),
-      h("p", { class: "setting-note pair-facts-line" },
-        h("span", {}, bind(h("span"), "pairTimeLeft"), " ", timeText), h("span", {}, bind(h("span"), "pairAttemptsLeft"), " ", attemptsText))),
-    h("div", { class: "step-rows" }, allowedRow, !dials && stepRow("circle-help", bind(h("span"), "pairNotFound"), undefined, "reach")));
-  const reachScreen = h("div", {},
-    bind(h("p", { class: "setting-note" }), "pairReachWhy"),
-    h("dl", { class: "pair-facts" }, bind(h("dt"), "pairAccountLabel"), accountText, bind(h("dt"), "pairReachLabel"), reachText));
-  const screens: Record<Screen, HTMLElement> = { code: codeScreen, allowed: panel.root, each: panel.list!, reach: reachScreen };
-  const openStage = h("div", { class: "pair-step pair-open" }, ...Object.values(screens));
-  let screen: Screen = "code";
-  function showScreen(next: Screen): void {
-    screen = next;
-    only(Object.values(screens), [screens[next]]);
-    ctx.renderConnect();
-  }
-  function allowBack(): boolean {
-    if (stage !== "open" || screen === "code") return false;
-    const back = screen === "each" ? "allowed" : "code";
-    showScreen(back);
-    if (back === "code") focusShown(allowedRow);
-    return true;
-  }
+      h("dl", { class: "pair-facts" },
+        // The other device finds one that dials by its name on this network. It needs no account and no address.
+        ...(dials ? fact("pairNameLabel", nameText) : [...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText)]),
+        ...fact("pairTimeLeft", h("dd", {}, timeText)), ...fact("pairAttemptsLeft", attemptsText))),
+    h("div", { class: "pair-choices-side" }, panel.root));
 
   const doneButton = actionButton({ icon: "check", label: bind(h("span"), "pairDone") });
   // What the person here can do now with the device that paired. The window stays until the person is done.
@@ -254,7 +217,6 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     grant.level = ctx.overview?.thisDevice.recommendedLevel;
     sensitive = {};
     pairFiles = store.lastFiles();
-    screen = "code";
   }
 
   function stopAllow(): void {
@@ -337,8 +299,6 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     }, () => undefined);
     // The stage shows at once, so it never fades from the one this half was left on.
     for (const [name, node] of Object.entries(stages)) hideNow(node, name !== stage);
-    screen = "code";
-    for (const [name, node] of Object.entries(screens)) hideNow(node, name !== screen);
     renderPairWindow();
     syncTicker();
     if (stage === "setup") void startPairing();
@@ -404,6 +364,5 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     }
   }
 
-  return { accessMissing, allowBody, startAllow, stopAllow, allowStage: () => stage, renderPairWindow, syncTicker,
-    allowTitle: () => stage === "open" ? screenTitles[screen] : stage === "done" ? "addDevice" : "modeAllow", allowBack };
+  return { accessMissing, allowBody, startAllow, stopAllow, allowStage: () => stage, renderPairWindow, syncTicker };
 }

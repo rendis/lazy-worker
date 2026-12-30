@@ -367,30 +367,65 @@ button.controller-row:hover { background: var(--track); }
 
 /* A device row asks before it forgets. Its own buttons sit above the toggle that covers the row. */
 .device-head [hidden], .pair-window [hidden] { display: none; }
-/* The window that connects a device: who controls whom, then the screens of each answer. It keeps one size in all of them:
-   what does not fit scrolls inside, so nothing grows or shrinks around the person. */
-.pair-window { grid-template-rows: auto minmax(0, 1fr); gap: 16px; width: min(560px, 100%); height: min(520px, 100%); padding: 18px 22px 20px; }
-.connect-half, .pair-open { min-width: 0; height: 100%; }
+/* The window that connects a device: who controls whom, then the screens of each answer. It has one size per kind of
+   screen and moves from one to the other; what does not fit scrolls inside, so nothing in a screen moves the window. */
+.pair-window {
+  --pair-width: 560px;
+  --pair-height: 520px;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  width: min(var(--pair-width), 100%);
+  height: min(var(--pair-height), 100%);
+  padding: 18px 22px 20px;
+  transition: transform var(--selection-duration) var(--selection-easing), width var(--selection-duration) var(--selection-easing), height var(--selection-duration) var(--selection-easing);
+}
+[data-size="question"] > .pair-window { --pair-height: 326px; }
+[data-size="form"] > .pair-window { --pair-height: 410px; }
+[data-size="code"] > .pair-window { --pair-width: 900px; --pair-height: 600px; }
+/* Beside the code everything shows with no scrolling, so in a small app the window also takes the place of the sidebar. */
+.log-overlay[data-size="code"] { padding-inline: var(--content-inset); }
+#add-device-window { transition: opacity var(--motion-fade-in) ease, visibility 0s linear var(--motion-fade-in), padding var(--selection-duration) var(--selection-easing); }
+#add-device-window[data-open] { transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .pair-window { transition: none; } }
+.connect-half { min-width: 0; height: 100%; }
 .connect-half > .pair-step { min-height: 100%; }
-.connect-start { display: grid; align-content: center; gap: 14px; height: 100%; }
-.connect-start > p { margin: 6px 2px 0; }
-.setting-row.connect-answer {
-  grid-template-columns: 24px minmax(0, 1fr) 18px;
-  gap: 18px;
-  width: 100%;
-  min-height: 104px;
-  padding: 20px;
+.connect-start { display: grid; align-content: start; gap: 14px; }
+.connect-start > p { margin: 0; text-align: center; }
+.connect-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.connect-answer {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+  padding: 20px 14px 18px;
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: transparent;
   color: var(--text);
-  text-align: start;
+  font: inherit;
+  text-align: center;
   cursor: pointer;
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
-.setting-row.connect-answer:hover { border-color: var(--secondary); background: var(--glass); }
-.setting-row.connect-answer > .lucide:first-child { width: 24px; height: 24px; color: var(--text); }
-.connect-answer .setting-label { font-weight: 560; }
+.connect-answer:hover { border-color: var(--secondary); background: var(--glass); }
+.connect-answer strong { font-size: 14.5px; font-weight: 620; }
+/* A scene for each answer, with its own shape and color: your pointer on the monitor of the other, or the pointer of the
+   other on this laptop, which shows its code. */
+.answer-picture { --answer: var(--accent); position: relative; display: grid; justify-items: center; align-content: end; height: 92px; margin-block-end: 12px; }
+.answer-picture[data-shape="laptop"] { --answer: var(--pending-color); }
+.answer-screen { display: grid; place-items: center; box-sizing: border-box; width: 112px; height: 72px; border: 2px solid var(--answer); border-radius: 9px; background: color-mix(in srgb, var(--answer) 12%, transparent); }
+.answer-foot { width: 44px; height: 14px; border-bottom: 3px solid var(--answer); border-radius: 0 0 3px 3px; background: linear-gradient(var(--answer), var(--answer)) center / 12px 100% no-repeat; }
+[data-shape="laptop"] .answer-screen { width: 118px; height: 76px; border-radius: 9px 9px 0 0; }
+[data-shape="laptop"] .answer-foot { width: 152px; height: 8px; border: 0; border-radius: 2px 2px 8px 8px; background: var(--answer); }
+/* A window of the other device, with its title bar. */
+.answer-window { display: grid; align-content: start; gap: 5px; box-sizing: border-box; width: 66px; height: 42px; padding: 11px 8px 0; border-radius: 5px; background: linear-gradient(var(--answer) 0 6px, var(--panel) 6px); }
+.answer-window i { height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--answer) 38%, transparent); }
+.answer-window i:last-child { width: 60%; }
+.answer-code { color: var(--answer); font-size: 19px; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+/* A pointer with the name of who moves it. */
+.answer-pointer { position: absolute; top: 58px; left: calc(50% + 30px); display: flex; align-items: start; }
+.answer-pointer .lucide { flex: none; width: 24px; height: 24px; fill: var(--answer); stroke: var(--panel); stroke-width: 2; }
+.answer-pointer > span { margin: 14px 0 0 -4px; padding: 2px 8px; border-radius: 3px 9px 9px 9px; background: var(--answer); color: var(--panel); font-size: 11.5px; font-weight: 650; line-height: 1.4; white-space: nowrap; }
 /* A row that leads to another screen of the window. */
 .setting-row.step-row { width: 100%; min-height: 60px; padding: 12px 8px; border: solid var(--hairline); border-width: 1px 0 0; background: transparent; color: var(--text); text-align: start; cursor: pointer; }
 .setting-row.step-row:hover { background: var(--glass); }
@@ -400,14 +435,17 @@ button.controller-row:hover { background: var(--track); }
 .pair-window .device-rows { margin: 0; padding: 0; }
 .pair-window .device-subhead { padding-inline: 8px 2px; }
 .pair-window .device-rows > :last-child { border-bottom: 0; }
-.pair-code-screen { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
-.pair-window .permissions-panel { gap: 18px; }
-.pair-window .permission-list { border-top: 0; }
-/* The code stays centred; its copy button sits just after it, in the third column. */
-.pair-code-line { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; width: 100%; }
-.pair-code-line > .pair-code { grid-column: 2; }
-.pair-code-line > :last-child { grid-column: 3; justify-self: start; }
+/* The code and its facts on one side, every permission on the other, with one hairline between them. */
+.pair-open { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-width: 0; }
+.pair-code-side { min-width: 0; padding-inline-end: 24px; border-inline-end: 1px solid var(--hairline); }
+.pair-code-side h3, .pair-window .permissions-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.pair-code-side > p { margin: 8px 0 0; line-height: 1.4; }
+.pair-choices-side { min-width: 0; padding-inline-start: 24px; }
+.pair-code-line { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
 .pair-code-line[hidden] { display: none; }
+.pair-window .permissions-panel { gap: 8px; }
+.pair-window .may-row { min-height: 32px; }
+.pair-window .shortcut-card { padding: 9px 12px; }
 .pair-window header #add-device-back { margin-inline-start: 0; }
 /* The scroll bar always keeps its place, beside the content, so nothing moves when it comes. The room at each side is for the rings. */
 .pair-body { min-height: 0; overflow: hidden scroll; margin-inline: -4px calc(-4px - var(--scrollbar)); padding-inline: 4px; }
@@ -415,23 +453,18 @@ button.controller-row:hover { background: var(--track); }
 .pair-form .setting-row > .field:not(.pair-field) { grid-column: 2; width: 100%; }
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
-.pair-window .sensitive-group { padding-block: 4px; }
-/* In the narrow window the time goes under the words, so they never wrap again when it comes. */
-.pair-window .sensitive-row { grid-template-columns: 20px minmax(0, 1fr) auto; padding-block: 12px; }
-.pair-window .sensitive-row > .switch { grid-area: 1 / 3; }
-.pair-window .sensitive-slide { grid-area: 2 / 2; grid-template: 0fr / auto; justify-content: start; transform: none; transition-property: grid-template-rows, opacity; }
-.pair-window .sensitive-slide[data-open] { grid-template-rows: 1fr; }
-.pair-window .sensitive-slide > * { min-height: 0; }
-.pair-window .sensitive-duration { margin-top: 8px; }
+.pair-window .sensitive-group { padding-block: 2px 0; }
+.pair-window .sensitive-row { min-height: 50px; padding-block: 6px; }
 
 /* What a device may do here: two shortcuts side by side, then every permission in two columns, one line each. The page of
    a device and the pairing window share it. */
 .permissions-view, .permissions-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .permissions-view { padding-block: 14px; }
-.permissions-panel :is(.shortcut-cards, .may-row, .permission-reverse, .sensitive-group) { transition: opacity var(--motion-fast) ease; }
+.permissions-panel :is(.shortcut-cards, .may-row, .sensitive-group) { transition: opacity var(--motion-fast) ease; }
 .permissions-panel [data-paused] { opacity: .45; }
 .permissions-paused > span { flex: 1; min-width: 0; }
 .permissions-head { display: grid; gap: 4px; }
+.permissions-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .permissions-head h3 { margin: 0; font-size: 16px; font-weight: 650; }
 .permissions-head p { margin: 0; }
 .shortcut-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -459,7 +492,6 @@ button.controller-row:hover { background: var(--track); }
 .permission-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 /* The second column opens its tips inward, so the scroll area never cuts them. */
 .may-row:nth-child(even) .option-info[data-tip]::after { left: auto; right: -60px; }
-.permission-reverse { min-height: 52px; }
 .permission-fold { border-top: 1px solid var(--hairline); }
 .permission-fold-words { display: grid; gap: 2px; min-width: 0; text-align: start; }
 .permission-fold .permission-list { border-top: 0; }
@@ -546,23 +578,20 @@ button.controller-row:hover { background: var(--track); }
 .pair-code-field { width: 9.5ch; height: 40px; font-size: 22px; font-weight: 650; letter-spacing: .12em; text-align: center; }
 .icon-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
 
-.pair-code-box { display: grid; align-content: center; justify-items: center; gap: 12px; padding: 8px 28px 20px; text-align: center; }
-.pair-code-box p { margin: 0; line-height: 1.45; }
-.pair-facts-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; font-variant-numeric: tabular-nums; }
 .pair-code {
-  font-size: 46px;
+  font-size: 32px;
   font-weight: 700;
-  letter-spacing: .14em;
+  letter-spacing: .06em;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   -webkit-user-select: text;
   user-select: text;
   cursor: text;
 }
-.pair-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 18px 0 0; }
-.pair-facts dt, .pair-facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; margin: 0; padding: 8px 2px; border-bottom: 1px solid var(--hairline); font-size: 14px; }
-.pair-facts dt { padding-inline-end: 24px; color: var(--secondary); font-weight: 620; }
-.pair-facts dd { font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
-/* The countdown reserves the width of its longest text. */
+/* Each fact puts its name over its value, so a long name never squeezes the address. */
+.pair-facts { display: grid; margin: 14px 0 0; }
+.pair-facts dt { padding-top: 8px; border-top: 1px solid var(--hairline); color: var(--secondary); font-size: 12.5px; font-weight: 560; }
+.pair-facts dd { display: grid; margin: 0; padding: 1px 0 8px; font-size: 14px; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
 .pair-time { display: inline-block; min-inline-size: 9ch; }
 .pair-window .guide-actions { padding-top: 14px; }
 /* While pairing opens, a loader in the middle of the window; when it could not, the reason and Try again. */
@@ -682,10 +711,11 @@ select.field { padding-inline: 4px 2px; }
 /* The window of Files: where, and whether it may change files. Its warnings are plain text: they say their few facts once. */
 .shell-window { width: min(600px, 100%); }
 .shell-warning { margin: 0; padding: 2px 2px 8px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
-.shell-duration-row { display: grid; gap: 8px; padding: 10px 2px 12px; border-bottom: 1px solid var(--hairline); }
-.shell-duration-row > .setting-label { display: flex; align-items: center; gap: 12px; }
+/* The question and its answers share a line, so the whole window fits with no scroll. */
+.shell-duration-row { display: grid; grid-template-columns: 124px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 2px; }
+.shell-duration-row > .setting-label { display: flex; align-items: center; gap: 10px; }
 .shell-duration-row > .setting-label .lucide { width: 18px; height: 18px; color: var(--secondary); }
-.shell-log-note { margin: 0; padding: 8px 2px; }
+.shell-log-note { margin: 0; padding: 2px; }
 
 /* A change to the keys file during a shell stays on top of Who can control it until it is dismissed. */
 .keys-warning > .lucide { color: var(--pending-color); }
@@ -730,10 +760,10 @@ select.field { padding-inline: 4px 2px; }
 .files-choice button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .files-folders-box { display: grid; margin-block: 4px 2px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; }
 .files-folders { display: grid; margin: 0; padding: 0; list-style: none; }
-.files-folder { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 42px; padding: 2px 8px 2px 12px; border-bottom: 1px solid var(--hairline); }
+.files-folder { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 38px; padding: 2px 8px 2px 12px; border-bottom: 1px solid var(--hairline); }
 .files-folder .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-folder-path { overflow: hidden; font-family: var(--font-mono); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.files-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 2px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; transition: background-color var(--selection-duration) ease; }
+.files-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 2px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; transition: background-color var(--selection-duration) ease; }
 .files-add .lucide { width: 18px; height: 18px; color: var(--secondary); }
 .files-add:hover:enabled { background: var(--track); }
 .files-add:disabled { opacity: .55; cursor: default; }
@@ -746,7 +776,10 @@ select.field { padding-inline: 4px 2px; }
 .files-home-path { display: flex; align-items: center; gap: 8px; padding-block: 4px 2px; }
 .files-home-path .lucide { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .files-home-path-text { min-width: 0; overflow: hidden; color: var(--text); font-family: var(--font-mono); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.files-allows { min-height: 3em; }
+.files-allows { padding-block: 4px; }
+/* The button never scrolls away, however many folders there are. */
+.files-window .action-body { padding-block-end: 0; }
+.files-window .action-footer { position: sticky; bottom: 0; z-index: 1; padding-block: 10px 6px; background: var(--panel); }
 /* The provider servers that a device may use: one row per server of this Mac, with its mark, its name, and a switch. */
 /* The grant window has two steps that swap: the questions, then what macOS answered. */
 .files-step { display: grid; align-content: start; gap: 2px; min-width: 0; }

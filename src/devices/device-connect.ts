@@ -45,7 +45,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const { iconButton, t, bindTip, host, list, bind, overlayRow, kindIcon, oneLine, setOpen, filtered, addButton } = ctx;
 
 
-  // ---- Connect a device: who controls whom, then the screens of each answer. The window keeps one size in all of them ----
+  // ---- Connect a device: who controls whom, then the screens of each answer. The window has one size per kind of screen
+  // (`sizeOf`) and moves from one to the other. Nothing inside a screen changes it ----
   // ---- Control another device: choose a device on this network or type its address, then pair with its code ----
   const addWindow = document.getElementById("add-device-window")!;
   const addBody = document.getElementById("add-device-body")!;
@@ -156,20 +157,27 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   // The window first asks for the result, not for who shows the code. Each answer leads to its own screens.
   let mode: Mode | undefined;
   const { controlled } = desktop.system.can;
-  const answer = (value: Mode, glyph: string, label: Message, words: Message): HTMLElement => {
-    const row = settingRowOf({
-      as: "button", icon: glyph, label: bind(h("span"), label), note: bind(h("span", { class: "setting-note" }), words), control: icon("chevron-right"),
-      class: "connect-answer", attributes: { "data-mode": value },
-    });
-    row.addEventListener("click", () => {
+  /**
+   * The picture of an answer: the device that is controlled, with the pointer of who controls it. The other one shows a
+   * window that the person here moves; this one shows its code while the pointer of the other comes in.
+   */
+  const picture = (controlledHere: boolean): HTMLElement => h("span", { class: "answer-picture", "data-shape": controlledHere ? "laptop" : "monitor", "aria-hidden": "true" },
+    h("span", { class: "answer-screen" }, controlledHere ? h("span", { class: "answer-code" }, "482 913") : h("span", { class: "answer-window" }, h("i"), h("i"), h("i"))),
+    h("span", { class: "answer-foot" }),
+    h("span", { class: "answer-pointer" }, icon("mouse-pointer-2"), bind(h("span"), controlledHere ? "answerOther" : "answerYou")));
+  const answer = (value: Mode, label: Message, words: Message): HTMLElement => {
+    const button = h("button", { type: "button", class: "connect-answer", "data-mode": value },
+      picture(value === "allow"),
+      bind(h("strong"), label), bind(h("span", { class: "setting-note" }), words));
+    button.addEventListener("click", () => {
       showMode(value);
       focusShown(addBack);
     });
-    return row;
+    return button;
   };
-  const controlAnswer = answer("control", "arrow-up-right", "modeControl", "modeControlNote");
+  const controlAnswer = answer("control", "modeControl", "modeControlNote");
   const startStep = h("div", { class: "connect-start" },
-    controlAnswer, answer("allow", "arrow-down-left", "modeAllow", "modeAllowNote"),
+    h("div", { class: "connect-answers" }, controlAnswer, answer("allow", "modeAllow", "modeAllowNote")),
     bind(h("p", { class: "setting-note" }), "modeBothNote"));
   const controlHalf = h("div", { class: "connect-half" }, clientStep, chooseStep, addressStep, accessStep, pairStep, doneStep);
   addBody.append(startStep, controlHalf);
@@ -188,11 +196,17 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const stepTitles: Record<AddStep, Message> = {
     client: "modeControl", choose: "modeControl", address: "addEnterAddress", access: "modeControl", pair: "addCodeTitle", done: "addDevice",
   };
+  /** How big the window is: just the question, a list, or the code beside every permission. */
+  const sizeOf = (shown: Mode | undefined): string =>
+    shown === undefined ? "question"
+      : shown === "allow" ? (ctx.allowStage() === "setup" || ctx.allowStage() === "open" ? "code" : "list")
+        : step === "address" || step === "pair" ? "form" : "list";
   function renderConnect(): void {
     mutual?.render();
     const allowing = mode === "allow";
+    addWindow.dataset.size = sizeOf(mode);
     only([startStep, controlHalf, ctx.allowBody], [mode === undefined ? startStep : allowing ? ctx.allowBody : controlHalf]);
-    const title = mode === undefined ? "addDevice" : allowing ? ctx.allowTitle() : stepTitles[step];
+    const title = mode === undefined ? "addDevice" : allowing ? (ctx.allowStage() === "done" ? "addDevice" : "modeAllow") : stepTitles[step];
     addTitle.dataset.text = title;
     fadeText(addTitle, t(title));
     // A result has nothing before it, and a system that nobody controls has no question to go back to.
@@ -441,7 +455,6 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   }
 
   function goBack(): void {
-    if (mode === "allow" ? ctx.allowBack() : false) return;
     if (mode === "allow" || step === "choose" || step === "client") {
       showMode(undefined);
       focusShown(controlAnswer);
@@ -502,6 +515,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
       if (!ctx.allowBody.isConnected) addBody.append(ctx.allowBody);
       // The first screen shows at once, so it never fades from the one the window closed on.
       for (const [node, on] of [[startStep, next === undefined], [controlHalf, next === "control"], [ctx.allowBody, next === "allow"]] as const) hideNow(node, !on);
+      addWindow.dataset.size = sizeOf(next);
       addOverlay.open(trigger, addClose);
     }
     showMode(next);

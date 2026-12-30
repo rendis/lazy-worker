@@ -141,7 +141,7 @@ func runHost(bundle: String, path: String?, size: (Int, Int), automatic: Bool) {
                                                         attributes: [.posixPermissions: 0o700])
                 let pair = directory.path.withCString { LWReserveHostDisplays($0) }
                 guard pair.fd >= 0 else { fail("no available virtual display pair") }
-                var screen = VirtualScreen(width: size.0, height: size.1, serial: pair.primary)
+                var screen = try await VirtualScreen.make(width: size.0, height: size.1, serial: pair.primary)
                 guard screen != nil else { fail("no virtual display") }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
                 var online: UInt32 = 0
@@ -150,7 +150,7 @@ func runHost(bundle: String, path: String?, size: (Int, Int), automatic: Bool) {
                     // A device with no screen: the first display takes the place of the main one, with the Spaces
                     // that were there, and the app gets a second one with a Space of its own.
                     made.screens.append(screen!)
-                    guard let second = VirtualScreen(width: size.0, height: size.1, serial: pair.desk) else { fail("no second virtual display") }
+                    guard let second = try await VirtualScreen.make(width: size.0, height: size.1, serial: pair.desk) else { fail("no second virtual display") }
                     screen = second
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     note("no screen here, a desk display was made")
