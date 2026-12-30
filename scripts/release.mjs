@@ -13,11 +13,12 @@
 //
 // A release builds the last commit of main in a copy of its own (`release-copy.mjs`), so the checkout stays free for other work. It
 // looks at everything that it needs first, commits the version, and then builds. When it stops, the same command goes on: it keeps
-// each app, installer and package that was done for the same sources, and does not repeat tests that passed for them, here or
-// in `npm run verify`.
+// each app, installer and package that was done for the same sources.
 //
-// The version commit starts Check and Packages on a temporary branch. The local signer takes only the four
-// expected installers from that commit. A dry run reads an existing Packages run without pushing anything.
+// The version commit starts Check and Packages on a temporary branch. Check runs the tests of that exact commit on the three
+// systems, so this Mac does not repeat them, and nothing is signed for the updater nor published until it passes. The local
+// signer takes only the four expected installers from that commit. A dry run reads an existing Packages run without pushing
+// anything, so it runs the tests here, unless they passed for the same sources before or in `npm run verify`.
 //
 // A release stops when What's new changed since the last one and the README or the site did not (`release-pages.mjs`), until
 // someone reads them and runs it again with `--pages-checked`.
@@ -297,8 +298,8 @@ const rustHome = local.rustHome?.replace(/^~(?=\/)/, process.env.HOME);
 const buildEnvironment = {
   APPLE_SIGNING_IDENTITY: local.signingIdentity,
   CARGO_TARGET_DIR: buildTarget,
-  CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "4",
-  CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL ?? "4",
+  CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "8",
+  CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL ?? "8",
   ...(rustHome && {
     CARGO_HOME: path.join(rustHome, "cargo"),
     RUSTUP_HOME: path.join(rustHome, "rustup"),
@@ -482,17 +483,21 @@ if (!dryRun) {
   run("git", ["push", "--quiet", "origin", `HEAD:refs/heads/${candidate(sha)}`]);
   console.log(`https://github.com/${repository}/actions?query=branch%3A${candidate(sha)}`);
 }
-step("Build and test");
+step(dryRun ? "Build and test" : "Build the pages");
 fs.mkdirSync(buildTarget, { recursive: true });
 console.log(`Building in ${buildTarget}.`);
 run("npm", ["run", "--silent", "build"]);
-const sources = sourceKey(root);
-if (passed("tests", sources, buildEnvironment)) {
-  console.log("The tests passed for these same sources, so they do not run again.");
+if (dryRun) {
+  const sources = sourceKey(root);
+  if (passed("tests", sources, buildEnvironment)) {
+    console.log("The tests passed for these same sources, so they do not run again.");
+  } else {
+    run("npm", ["run", "--silent", "test:web"], { quiet: true });
+    await runTests(buildEnvironment);
+    remember("tests", sources, buildEnvironment);
+  }
 } else {
-  run("npm", ["run", "--silent", "test:web"], { quiet: true });
-  await runTests(buildEnvironment);
-  remember("tests", sources, buildEnvironment);
+  console.log("Check tests this commit on GitHub. The release stops before it packages anything if it does not pass.");
 }
 
 // ---------------------------------------------------------------------------------------------- build
@@ -590,6 +595,15 @@ for (const { arch, triple } of targets) {
     console.log(`${arch}: accepted by Apple, stapled, and accepted by Gatekeeper.`);
   }));
 }
+// The rehearsal needs the last release and the real updater. Both get ready while GitHub and Apple answer.
+const rehearsal = path.join(stage, "rehearsal");
+const verifierTarget = path.join(buildTarget, "release-verifier");
+if (previous) fs.mkdirSync(rehearsal, { recursive: true });
+const rehearsalReady = previous && Promise.all([
+  runAsync("gh", ["release", "download", `v${previous}`, "--repo", repository, "--pattern", "*.zip", "--dir", rehearsal], { quiet: true }),
+  runAsync("cargo", ["build", "--quiet", "--locked", "--release", "--manifest-path", "scripts/release-verifier/Cargo.toml"],
+    { env: { ...buildEnvironment, CARGO_TARGET_DIR: verifierTarget }, quiet: true }),
+]).catch(error => fail(`the update rehearsal could not be prepared. ${error.message}`));
 if (!dryRun) await downloadPackages();
 step("Wait for the notarization of the apps");
 await Promise.all(notarizations);
@@ -667,12 +681,7 @@ console.log(fs.readdirSync(packages).sort().join("\n"));
 
 if (previous) {
   step(`Rehearse the update from ${previous}`);
-  const rehearsal = path.join(stage, "rehearsal");
-  fs.mkdirSync(rehearsal, { recursive: true });
-  run("gh", ["release", "download", `v${previous}`, "--repo", repository, "--pattern", "*.zip", "--dir", rehearsal], { quiet: true });
-  const verifierTarget = path.join(buildTarget, "release-verifier");
-  run("cargo", ["build", "--quiet", "--locked", "--release", "--manifest-path", "scripts/release-verifier/Cargo.toml"],
-    { env: { ...buildEnvironment, CARGO_TARGET_DIR: verifierTarget } });
+  await rehearsalReady;
   const verifier = path.join(verifierTarget, "release/lazy-worker-release-verification");
 
   const server = createServer((request, response) => {

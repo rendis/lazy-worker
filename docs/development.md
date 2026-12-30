@@ -137,7 +137,7 @@ macOS may keep an Accessibility entry enabled after an ad-hoc update even when i
 
 ### Publish a macOS release
 
-Prepare a draft from the last commit of `main`, after updating [the changelog](../src/app/changelog.ts) in both languages. Run `npm run verify` before that commit: the release does not repeat tests that passed for the same sources.
+Prepare a draft from the last commit of `main`, after updating [the changelog](../src/app/changelog.ts) in both languages. Run `npm run verify` before that commit: the release leaves the tests to Check on GitHub, so a failure shows late.
 
 ```sh
 npm run release -- 1.1.0 --summary "One line about the release"
@@ -146,10 +146,10 @@ npm run release -- 1.1.0 --summary "One line about the release"
 A version is stable (`1.1.0`) or a beta (`1.1.0-beta.1`). A beta shows the changelog entry of the release it leads to, so add its changes to the `1.1.0` entry. The release command stops at the first failure. It builds in a copy of its own, a worktree in `~/Library/Caches/lazy-worker/release-source`, so you can go on working in the checkout. Changes with no commit stay out of the release.
 
 1. Checks everything that it needs before it builds: the branch, the tools, the signing identity, Apple’s notary, both Rust targets, that the updater key matches the last release, that the pictures show the interface of now, and access to GitHub.
-2. Sets the version in the five files that hold it and commits. Local `main` takes that commit. Pushing `ci-packages-<commit>` starts Check and Packages while the Mac builds. Keep the branch until publication. Cargo and the native helpers default to four parallel build jobs for a release. Set `CARGO_BUILD_JOBS` and `CMAKE_BUILD_PARALLEL_LEVEL` to adjust the limits.
-3. Builds the pages and runs the tests, unless they passed for these same sources.
+2. Sets the version in the five files that hold it and commits. Local `main` takes that commit. Pushing `ci-packages-<commit>` starts Check and Packages while the Mac builds. Keep the branch until publication. Cargo and the native helpers default to eight parallel build jobs for a release. Set `CARGO_BUILD_JOBS` and `CMAKE_BUILD_PARALLEL_LEVEL` to adjust the limits.
+3. Builds the pages. The tests run in Check, on that exact commit. A rehearsal has no Check, so it runs them on the Mac, unless they passed for these same sources.
 4. Builds for Apple silicon and Intel with Developer ID, signs the four Meetings helpers again with their own entitlements and the app after them, and verifies each app's version, architecture, signature, hardened runtime, and macOS 12.0 target (the Meetings helpers: architecture and macOS 14.2).
-5. Notarizes and staples each app. Waits for both GitHub workflows on the exact version commit. Checks the four archive digests and their filenames before signing the installers on the Mac.
+5. Notarizes and staples each app. Waits for both GitHub workflows on the exact version commit, and stops if one fails. Meanwhile it gets the update rehearsal ready. Checks the four archive digests and their filenames before signing the installers on the Mac.
 6. Packages each one as a notarized disk image and a ZIP for manual installation. The disk image opens on a window with Miga, the app, and the Applications folder; its picture and layout are in `scripts/disk-image`. It also packages each one as a signed `.app.tar.gz` for the updater, with `latest.json` and `SHA256SUMS.txt`.
 7. Rehearses the update: installs the last published release, beta or stable, in a scratch folder and updates it with the real Tauri updater. The first release has none and skips this step.
 8. Tags, pushes, and creates a draft release on GitHub. A beta is a draft prerelease.
