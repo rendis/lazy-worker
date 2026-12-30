@@ -52,7 +52,7 @@ const translations = {
     meetingsDesc:
       "Optional on-device transcription and cited summaries — captures call and mic audio with WebRTC AEC3, keeps no audio once the meeting is processed, and shows it live in a floating panel.",
     meetingsK1: "On-device speech & voices",
-    meetingsV1: "Whisper or Cohere Nano (switch mid-recording), speaker diarization, personal voiceprint, and a floating panel in three sizes.",
+    meetingsV1: "TinyASR, a download of about 38 MB, speaker diarization, personal voiceprint, and a floating panel in three sizes.",
     meetingsK2: "Shared slides, never faces",
     meetingsV2: "Crops shared screens only when they change; images stay strictly local.",
     meetingsK3: "Your AI engine & encrypted vault",
@@ -190,7 +190,7 @@ const translations = {
     meetingsDesc:
       "Transcripción local opcional y resúmenes con citas — captura audio con WebRTC AEC3, no guarda audio una vez procesada la reunión y la muestra en vivo en un panel flotante.",
     meetingsK1: "Voz y transcripción en el dispositivo",
-    meetingsV1: "Whisper o Cohere Nano (cambia de modelo mientras graba), separación de hablantes, huella de tu voz y panel flotante en tres tamaños.",
+    meetingsV1: "TinyASR, una descarga de unos 38 MB, separación de hablantes, huella de tu voz y panel flotante en tres tamaños.",
     meetingsK2: "Pantallas compartidas, nunca rostros",
     meetingsV2: "Recorta diapositivas solo cuando cambian; las imágenes jamás salen del equipo.",
     meetingsK3: "Tu motor de IA y bóveda cifrada",

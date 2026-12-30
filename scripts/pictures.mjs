@@ -42,9 +42,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(current ? 0 : 1);
   }
   const key = sourceKey(root, workingTree(root), shows);
-  await npm("build");
-  await npm("shots");
-  await npm("help:shots");
+  // Help builds pages of its own, so its pictures do not wait for the ones of the README and the site.
+  await Promise.all([npm("build").then(() => npm("shots")), npm("help:shots")]);
   if (sourceKey(root, workingTree(root), shows) !== key) throw new Error("the interface changed while the pictures were taken. Run it again.");
   fs.writeFileSync(path.join(root, file), `${key}\n`);
   const changed = execFileSync("git", ["status", "--short", "--", ...folders], { cwd: root, encoding: "utf8" }).trimEnd();

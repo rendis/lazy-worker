@@ -21,7 +21,7 @@ import { previewSystem } from "../src/bridge/preview/facts.ts";
 import { articlesFor, shotName } from "../src/help/articles.ts";
 import { messages } from "../src/i18n/messages.ts";
 import { systemMessages } from "../src/i18n/systems.ts";
-import { clockAt, stopClock, timezoneId } from "./picture-clock.mjs";
+import { clockAt, passTime, stopClock, timezoneId } from "./picture-clock.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const outDir = join(root, "src", "assets", "help");
@@ -36,9 +36,10 @@ const RING = "#f08a3c";
  * reason for a picture of its own.
  */
 const MAC_FONT = ":root[data-system] { --font-text: system-ui, sans-serif !important; --font-mono: ui-monospace, monospace !important; }";
-/** How many pages share the pictures of a language and theme. A picture is mostly waiting, so they fit side by side. */
-const PAGES = 3;
-const variants = [["es", "dark"], ["es", "light"], ["en", "dark"], ["en", "light"]];
+/** How many pages share the pictures of a language, side by side. */
+const PAGES = 6;
+const languages = ["es", "en"];
+const themes = ["dark", "light"];
 
 async function loadPlaywright() {
   try {
@@ -71,13 +72,16 @@ function words(selector, language, system) {
   });
 }
 
-/** A Vite server of the preview of its own, without reloads, so editing the source during a capture changes nothing. */
+/**
+ * Serves a build of its own of the pages, of the code of now, so editing the source during a capture changes nothing. The development
+ * server sends each module of the source by itself, hundreds for each picture, and that took most of the time.
+ */
 async function serve() {
-  const { createServer } = await import("vite");
-  const server = await createServer({ root, logLevel: "error", server: { port: 0, host: "127.0.0.1", hmr: false, watch: null } });
-  await server.listen();
-  const address = server.httpServer.address();
-  return { server, base: `http://127.0.0.1:${address.port}/` };
+  const { build, preview } = await import("vite");
+  const outDir = join(work, "pages");
+  await build({ root, logLevel: "error", build: { outDir, reportCompressedSize: false } });
+  const server = await preview({ root, logLevel: "error", build: { outDir }, preview: { port: 0, strictPort: false, host: "127.0.0.1", headers: { "cache-control": "max-age=3600" } } });
+  return { server, base: `http://127.0.0.1:${server.httpServer.address().port}/` };
 }
 
 /** Where an element is, when a person can see it: neither faded out, nor closed, nor under a window. */
@@ -92,8 +96,48 @@ async function seenAt(target) {
   return at;
 }
 
-/** Makes the picture of a step and gives its file. */
-async function capture(page, base, language, theme, article, index, system) {
+/**
+ * A page for one picture, in a browser context of its own: nothing that another picture left is in it, and its clock does not play
+ * again the time of the ones before, as it does on each page that a context opens.
+ */
+async function freshPage(browser, language, theme) {
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", locale: language === "es" ? "es-ES" : "en-US", timezoneId });
+  await stopClock(context);
+  await context.addInitScript(([language, theme]) => {
+    localStorage.setItem("lazy-worker-preview-preferences", JSON.stringify({ language, theme, seenVersion: "9.9.9" }));
+    localStorage.setItem("lazy-worker-theme", theme);
+    localStorage.setItem("lazy-worker-tour", "seen");
+    // The window that explains the search of the network already showed.
+    localStorage.setItem("lazy-worker-localNetwork-explained", "1");
+  }, [language, theme]);
+  return context.newPage();
+}
+
+/** Makes the pictures of a step and gives the file of each theme. */
+async function capture(browser, base, language, article, index, system) {
+  const files = {};
+  // Starting the app is most of the work, so its panel is opened once and changes its theme. The other windows choose theirs as they open.
+  const loads = article.steps[index].shot.scene.page ? themes.map(theme => [theme]) : [themes];
+  for (const load of loads) {
+    const page = await freshPage(browser, language, load[0]);
+    try {
+      const target = await openScene(page, base, language, article, index, system);
+      for (const theme of load) {
+        if (theme !== load[0]) await page.evaluate(theme => {
+          for (const ring of document.querySelectorAll("[data-help-ring]")) ring.remove();
+          document.documentElement.dataset.theme = theme;
+        }, theme);
+        files[theme] = await picture(page, target, language, theme, article, index, system);
+      }
+    } finally {
+      await page.context().close();
+    }
+  }
+  return files;
+}
+
+/** Follows the scene of a step to what it marks. */
+async function openScene(page, base, language, article, index, system) {
   const { scene } = article.steps[index].shot;
   const say = selector => words(selector, language, system);
   const address = new URL(`${scene.page ?? ""}${scene.query ?? ""}`, base);
@@ -104,7 +148,7 @@ async function capture(page, base, language, theme, article, index, system) {
   if (!scene.page) {
     await page.waitForFunction(() => !document.querySelector(".workspace")?.hasAttribute("data-booting"), null, { timeout: 20000 });
   }
-  await page.waitForTimeout(700);
+  await passTime(page, 700);
   let waited = 0;
   for (const step of scene.open) {
     if ("stroke" in step) {
@@ -118,7 +162,7 @@ async function capture(page, base, language, theme, article, index, system) {
     if ("type" in step) {
       await page.locator(say(step.in)).first().fill(step.type);
       if (step.wait) await clockAt(page, waited += step.wait);
-      await page.waitForTimeout(step.wait ?? 550);
+      await passTime(page, step.wait ?? 550);
       continue;
     }
     const control = page.locator(say(step.click)).first();
@@ -127,12 +171,19 @@ async function capture(page, base, language, theme, article, index, system) {
     await control.click({ timeout: 4000 }).catch(() => control.dispatchEvent("click"));
     // What the scene waits for also goes by on its clock, always the same.
     if (step.wait) await clockAt(page, waited += step.wait);
-    await page.waitForTimeout(step.wait ?? 550);
+    await passTime(page, step.wait ?? 550);
   }
   const target = page.locator(say(scene.target)).first();
   await target.waitFor({ state: "visible", timeout: 8000 });
   await target.evaluate(node => node.scrollIntoView({ block: "center", inline: "nearest" }));
-  await page.waitForTimeout(350);
+  await passTime(page, 350);
+  return target;
+}
+
+/** Rings what a step marks and keeps the part of the window around it. */
+async function picture(page, target, language, theme, article, index, system) {
+  const { scene } = article.steps[index].shot;
+  const say = selector => words(selector, language, system);
   // Nothing should look pressed or hovered in the picture.
   await page.mouse.move(2, VIEWPORT.height - 2);
   await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
@@ -141,7 +192,7 @@ async function capture(page, base, language, theme, article, index, system) {
     Promise.allSettled(document.getAnimations().filter(({ effect }) => effect?.getComputedTiming().endTime !== Infinity).map(({ finished }) => finished)),
     new Promise(resolve => setTimeout(resolve, 3000)),
   ]).then(() => undefined));
-  await page.waitForTimeout(250);
+  await passTime(page, 250);
   const seen = await seenAt(target);
   const box = await target.boundingBox();
   const also = scene.also ? await page.locator(say(scene.also)).first().boundingBox() : null;
@@ -359,49 +410,33 @@ async function run() {
   const made = new Set();
   const failed = [];
   try {
-    // The pages of each language and theme take the next picture of its list, each in a browser context of its own.
-    await Promise.all(variants.flatMap(variant => Array(PAGES).fill({ variant, left: jobs.values() })).map(async ({ variant: [language, theme], left }) => {
-      const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", locale: language === "es" ? "es-ES" : "en-US", timezoneId });
-      // Each picture starts as the first one: a tab or a filter that another picture left would depend on their order.
-      await context.addInitScript(() => {
-        // The empty page that a tab opens with has no storage.
-        if (location.origin === "null") return;
-        localStorage.clear();
-        sessionStorage.clear();
-      });
-      await stopClock(context);
-      await context.addInitScript(([language, theme]) => {
-        localStorage.setItem("lazy-worker-preview-preferences", JSON.stringify({ language, theme, seenVersion: "9.9.9" }));
-        localStorage.setItem("lazy-worker-theme", theme);
-        localStorage.setItem("lazy-worker-tour", "seen");
-        // The window that explains the search of the network already showed.
-        localStorage.setItem("lazy-worker-localNetwork-explained", "1");
-      }, [language, theme]);
-      const page = await context.newPage();
+    // The pages of each language take the next picture of its list, side by side.
+    await Promise.all(languages.flatMap(language => Array(PAGES).fill({ language, left: jobs.values() })).map(async ({ language, left }) => {
       for (const { article, index, system } of left) {
         // A busy machine can miss a step, so each picture has three tries.
         for (let attempt = 1; ; attempt += 1) {
           try {
-            const picture = await capture(page, base, language, theme, article, index, system);
-            made.add(await save(picture, `${shotName(article, index, system)}-${language}-${theme}`));
+            const pictures = await capture(browser, base, language, article, index, system);
+            for (const theme of themes) made.add(await save(pictures[theme], `${shotName(article, index, system)}-${language}-${theme}`));
             for (const twin of system === "macos" ? others : []) {
               const other = twinOf(twin, article, index);
               if (!other) continue;
-              const own = await capture(page, base, language, theme, other.article, other.index, twin.name);
-              const name = `${shotName(other.article, other.index, twin.name)}-${language}-${theme}`;
-              // The same picture under the same number serves every system: Help then shows the one of macOS.
-              if (other.index === index && await lookTheSame(own, picture)) rmSync(join(outDir, `${name}.webp`), { force: true });
-              else made.add(await save(own, name));
+              const own = await capture(browser, base, language, other.article, other.index, twin.name);
+              for (const theme of themes) {
+                const name = `${shotName(other.article, other.index, twin.name)}-${language}-${theme}`;
+                // The same picture under the same number serves every system: Help then shows the one of macOS.
+                if (other.index === index && await lookTheSame(own[theme], pictures[theme])) rmSync(join(outDir, `${name}.webp`), { force: true });
+                else made.add(await save(own[theme], name));
+              }
             }
             break;
           } catch (error) {
             if (attempt < 3) continue;
-            failed.push(`${shotName(article, index)} (${language}, ${theme}): ${String(error?.message ?? error).split("\n")[0]}`);
+            failed.push(`${shotName(article, index)} (${language}): ${String(error?.message ?? error).split("\n")[0]}`);
             break;
           }
         }
       }
-      await context.close();
     }));
   } finally {
     await browser.close();

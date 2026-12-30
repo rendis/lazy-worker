@@ -9,7 +9,7 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, statSync } from "
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { playFor, stopClock, timezoneId } from "./picture-clock.mjs";
+import { clockAt, playFor, stopClock, timezoneId } from "./picture-clock.mjs";
 import { fakeHost } from "./test-ui-boards.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -193,6 +193,7 @@ async function run() {
     const caffeinatePower = page.locator('[data-home-tool="caffeinate"] [data-tool-power="caffeinate"]').first();
     if (await caffeinatePower.isVisible().catch(() => false)) {
       await caffeinatePower.click();
+      await clockAt(page, 6000);
       await page.waitForTimeout(1600);
     }
 
