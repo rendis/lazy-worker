@@ -154,6 +154,15 @@ function sampleSnapshot(): LauncherSnapshot {
   };
 }
 
+test("a terminal app of a device with Terminal off is still opened here first, so the search can say why it cannot", () => {
+  const snapshot = sampleSnapshot();
+  snapshot.devices[1].apps.push({ bundleId: "dev.warp.Warp-Stable", name: "Warp", version: "1", open: true, terminal: true });
+  const [warp] = filterItems(buildItems(snapshot, words), "Warp");
+  assert.equal(warp.actions[warp.defaultActionIndex].id, "use-here");
+  // What happens only on the other device keeps the search open, which says it.
+  assert.equal(warp.actions.find(action => action.id === "open-there")?.closes, false);
+});
+
 test("typing Teams lists Teams across all connected devices with explicit origin and inline actions", () => {
   const items = buildItems(sampleSnapshot(), words);
   const matches = filterItems(items, "Teams");

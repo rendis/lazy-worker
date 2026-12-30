@@ -496,7 +496,9 @@ export async function checkWaits({ context, base, assert, waitForBoot, attachErr
   await page.keyboard.press("Shift+Tab");
   await enter();
   await page.waitForTimeout(150);
-  assert(await sent() === "quitApplication,openApplication,hideLauncher", `what waits runs before the next action: ${await sent()}`);
+  // Opening an app over there shows nothing here, so the launcher stays and says that it did.
+  assert(await sent() === "quitApplication,openApplication", `what waits runs before the next action, and the launcher stays: ${await sent()}`);
+  assert((await page.locator('.ln-feedback[data-tone="ok"]').innerText()).includes("Teams"), "the launcher says that the app opens on the other device");
 
   // The button never jumps to its new width: it goes from the one it had to the one it will have, also from a lone icon.
   const widths = () => page.evaluate(() => {

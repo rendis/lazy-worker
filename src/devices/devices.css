@@ -379,7 +379,7 @@ button.controller-row:hover { background: var(--track); }
   padding: 18px 22px 20px;
   transition: transform var(--selection-duration) var(--selection-easing), width var(--selection-duration) var(--selection-easing), height var(--selection-duration) var(--selection-easing);
 }
-[data-size="question"] > .pair-window { --pair-height: 326px; }
+[data-size="question"] > .pair-window { --pair-height: 334px; }
 [data-size="form"] > .pair-window { --pair-height: 410px; }
 [data-size="code"] > .pair-window { --pair-width: 900px; --pair-height: 600px; }
 /* Beside the code everything shows with no scrolling, so in a small app the window also takes the place of the sidebar. */

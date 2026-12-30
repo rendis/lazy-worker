@@ -84,6 +84,7 @@ export function previewSnapshot(): LauncherSnapshot {
         apps: [
           { bundleId: "com.microsoft.teams2", name: "Microsoft Teams", version: "24.1", open: false },
           { bundleId: "com.linear", name: "Linear", version: "1.26", open: true },
+          { bundleId: "dev.warp.Warp-Stable", name: "Warp", version: "0.2026", open: true, terminal: true },
         ],
         actions: [],
         remotePower: false,
@@ -134,9 +135,12 @@ export function executePreview(snapshot: LauncherSnapshot, exec: LauncherExec, t
     }
     case "copyAiCommand":
       return t("launcherCopied").replace("{name}", exec.name);
-    case "useApp":
+    case "useApp": {
+      const device = snapshot.devices.find(item => item.id === exec.deviceId);
+      if (!device?.shellActive && device?.apps.find(app => app.bundleId === exec.bundleId)?.terminal) throw "appMirrorNeedsShell";
       snapshot.mirrors.push({ deviceId: exec.deviceId, bundleId: exec.bundleId });
       return t("launcherOpeningOn").replace("{app}", exec.appName).replace("{device}", exec.deviceName);
+    }
     case "endMirror":
       snapshot.mirrors = snapshot.mirrors.filter(m => !(m.deviceId === exec.deviceId && m.bundleId === exec.bundleId));
       return t("launcherClosedMirror").replace("{app}", exec.appName);

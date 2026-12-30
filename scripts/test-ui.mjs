@@ -567,6 +567,8 @@ async function run() {
       const size = async () => { const box = await connect.boundingBox(); return `${Math.round(box.width)}x${Math.round(box.height)}`; };
       await p.locator("#add-device").click();
       await connect.locator('[data-mode="allow"]').waitFor({ state: "visible", timeout: 5000 });
+      const question = await connect.locator("#add-device-body").evaluate(node => [node.scrollHeight, node.clientHeight]);
+      assert(question[0] <= question[1], `the question fits with no scroll (${question.join(" in ")})`);
       await connect.locator('[data-mode="allow"]').click();
       // The first code says what macOS will ask, in front of the window. The person answers it once.
       const asked = p.locator("#permission-window[data-open]");
@@ -625,6 +627,25 @@ async function run() {
       await mutual.evaluate(node => node.click());
       await folded(true);
       assert(!await mutual.isChecked(), "the same switch takes the access back");
+      await ctx.close();
+    }
+    // An app that is open without its connection warns in its row, and the row keeps its shape.
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1040, height: 640 } });
+      const p = await ctx.newPage();
+      attachErrorGuards(p);
+      await p.goto(`${base}/?preview&app-running`);
+      await waitForBoot(p);
+      await p.locator('.sidebar [data-section="ai"]').click();
+      const chip = p.locator('.route-chip[data-app="claude-app"]');
+      await chip.click();
+      await p.locator(".route-window .route-power-tip:not([hidden]) button").first().click();
+      await p.locator(".route-window .route-option:not([data-disabled])").filter({ hasText: "Shared internet" }).first().click();
+      const row = p.locator(".proxy-app-card").filter({ has: chip });
+      await row.locator(".proxy-card-status-tip[data-warning]").waitFor({ state: "visible", timeout: 5000 });
+      const middle = async part => { const box = await part.boundingBox(); return box.y + box.height / 2; };
+      const apart = Math.abs(await middle(chip) - await middle(row.locator(".proxy-card-open")));
+      assert(apart < 1, `the connection and the button of an app share a line beside a warning (${apart} px apart)`);
       await ctx.close();
     }
     // While a code waits, every permission is in sight beside it, also with Files and Terminal on, and no choice closes the window.
@@ -1457,6 +1478,16 @@ async function run() {
     await launchPage.keyboard.press("Tab");
     const secondActive = await launchPage.locator(".ln-row").first().locator(".ln-act").nth(1).getAttribute("data-active");
     assert(secondActive === "true", `Tab did not advance active inline action pill (got ${secondActive})`);
+    // Warp runs commands, and its device has Terminal off: the search stays and says what to turn on. Opening it there says so too.
+    await launchPage.locator(".ln-input").fill("Warp");
+    await launchPage.waitForTimeout(100);
+    await launchPage.keyboard.press("Enter");
+    const said = launchPage.locator('.ln-feedback[data-tone="error"]');
+    await said.waitFor({ state: "visible", timeout: 5000 });
+    const why = await said.innerText();
+    assert(/Warp.*MacBook Trabajo.*Terminal/s.test(why) && !/[{}]/.test(why), `the search says why a terminal app does not open here (${why})`);
+    await launchPage.locator(".ln-row").first().locator(".ln-act").nth(1).click();
+    await launchPage.locator('.ln-feedback[data-tone="ok"]', { hasText: "Warp" }).waitFor({ state: "visible", timeout: 5000 });
     await launchPage.locator(".ln-input").fill("open");
     await launchPage.waitForTimeout(100);
     const openRows = await launchPage.locator(".ln-row").count();

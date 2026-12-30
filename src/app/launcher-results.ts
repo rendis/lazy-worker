@@ -6,6 +6,7 @@ import claudeBrand from "../assets/brands/claude.svg";
 import openaiBrand from "../assets/brands/openai.svg";
 import { desktop, type LauncherSnapshot } from "../bridge/desktop";
 import { native } from "../bridge/preview/base";
+import { appFailure } from "../devices/app-failures";
 import { articles } from "../help/here";
 import { messages, type Message } from "../i18n/messages";
 import { drawIcons, h, icon } from "../ui/dom";
@@ -182,7 +183,11 @@ function helpHits(t: (key: Message) => string): HelpHit[] {
   }));
 }
 
-function errorText(error: unknown, t: (key: Message) => string): string {
+function errorText(error: unknown, t: (key: Message) => string, exec?: LauncherExec): string {
+  if (typeof error === "string" && exec && "bundleId" in exec && "deviceName" in exec) {
+    const words = appFailure(t, error, { app: exec.appName, name: exec.deviceName });
+    if (words) return words;
+  }
   return typeof error === "string" && error in messages.en ? t(error as Message) : t("launcherActionFailed");
 }
 
@@ -704,11 +709,11 @@ export function mountResults(body: HTMLElement, input: HTMLInputElement, host: R
       }
       host.say(done, "ok", 2600);
       await host.refresh();
-      if (native && (action.exec.kind === "quitRemoteApp" || action.exec.kind === "endMirror")) void desktop.refreshLauncher().catch(() => {});
+      if (native && ["openRemoteApp", "quitRemoteApp", "endMirror"].includes(action.exec.kind)) void desktop.refreshLauncher().catch(() => {});
     } catch (error) {
       if (error === "panelHiddenWhileSharing" && host.panelHidden) {
         host.panelHidden(() => void stopHiding(match, action));
-      } else host.say(errorText(error, t), "error", 4500);
+      } else host.say(errorText(error, t, action.exec), "error", 4500);
     } finally {
       host.busy(false);
     }

@@ -25,7 +25,8 @@
 .proxy-app-card {
   position: relative;
   display: grid;
-  /* The name takes what is left; the connection has a column of its own, so every chip starts at the same edge (the actions column keeps the width of the widest button). */
+  /* A row keeps this shape in every state, so the connection and the actions stay on one line, also beside a warning.
+     The name takes what is left; the connection has a column of its own, so every chip starts at the same edge (the actions column keeps the width of the widest button). */
   grid-template-columns: minmax(130px, 1fr) minmax(0, 230px) minmax(148px, auto);
   grid-template-areas: "name chip actions" "status chip actions";
   gap: 2px 16px;
@@ -35,11 +36,8 @@
   border-top: 1px solid var(--hairline);
   transition: background-color var(--motion-fast) ease;
 }
-/* A warning says what to do: it takes the row's width under the name and the connection, so it reads whole. */
-.proxy-app-card:has(.proxy-card-status-tip[data-warning]) { grid-template-areas: "name chip actions" "status status actions"; }
 /* Desktop app cards add a labelled toggle chip sub-bar (Quick start & Force via Lazy Worker) when installed. */
 .proxy-app-card[data-desktop]:has(> .proxy-desktop-controls:not([hidden])) { grid-template-areas: "name chip actions" "status chip actions" "controls controls controls"; }
-.proxy-app-card[data-desktop]:has(> .proxy-desktop-controls:not([hidden])):has(.proxy-card-status-tip[data-warning]) { grid-template-areas: "name chip actions" "status status actions" "controls controls controls"; }
 .proxy-desktop-controls {
   grid-area: controls;
   position: relative;

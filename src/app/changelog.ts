@@ -43,6 +43,8 @@ export const releases: readonly Release[] = [
       { en: "Using an app of this Mac from another device no longer leaves a new display in macOS each time. Enough of them froze the Mac when a monitor was connected. If yours keeps that many, Lazy Worker offers to repair it when it opens. It also works with the lid closed and no monitor.",
         es: "Usar una app de este Mac desde otro dispositivo ya no deja una pantalla nueva en macOS cada vez. Muchas de ellas bloqueaban el Mac al conectar un monitor. Si el tuyo guarda tantas, Lazy Worker ofrece repararlo al abrirse. También funciona con la tapa cerrada y sin monitor.",
         on: "macos" },
+      { en: "When an app of another device cannot open here, the search stays open and says why. A terminal app, for example, needs Terminal turned on there. Opening an app on the other device now says so too.",
+        es: "Cuando una app de otro dispositivo no se puede abrir aquí, el buscador sigue abierto y dice por qué. Una app de terminal, por ejemplo, necesita que allí esté encendida Terminal. Abrir una app en el otro dispositivo ahora también se confirma." },
       { en: "The floating window has one bar, a clearer glass and three sizes: drag its corner or double-click its bar to go from one to the next. Its summary scrolls, and Aa shows the corrected text.",
         es: "La ventana flotante tiene una sola barra, un cristal más claro y tres tamaños: arrastra su esquina o haz doble clic en su barra para pasar de uno a otro. Su resumen se desplaza, y Aa muestra el texto corregido.",
         on: "macos" },

@@ -508,7 +508,9 @@ function remoteAppActions(
   w: LauncherWords,
 ): LauncherItemAction[] {
   const actions: LauncherItemAction[] = [];
-  const canMirror = system.can.deviceWindows && device.capabilities.includes("useApplications") && (!app.terminal || device.shellActive);
+  // A terminal app needs Terminal there too. It keeps the action, so choosing it says so: without it, Return would open
+  // the app only on the other device, with nothing to see here.
+  const canMirror = system.can.deviceWindows && device.capabilities.includes("useApplications");
   const canOpen = device.capabilities.includes("applications") || device.capabilities.includes("useApplications");
 
   // An application already in a window here has it too: the same request brings that window back, minimized or not.
@@ -550,8 +552,9 @@ function remoteAppActions(
       tone: actions.length === 0 ? "primary" : "secondary",
       // Past use never puts it before the window that is already here.
       noDefault: mirrored,
-      closes: true,
-      restoresFocus: true,
+      // It opens where nobody here sees it, so the search stays to say that it did.
+      closes: false,
+      restoresFocus: false,
       exec: { kind: "openRemoteApp", deviceId: device.id, bundleId: app.bundleId, appName: app.name, deviceName: device.name },
     });
   }

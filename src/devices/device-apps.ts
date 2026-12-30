@@ -5,7 +5,7 @@ import { fadeText, setHidden, spotlight } from "../ui/motion";
 import { actionButton, countBadge, tip as tipOf, iconButton as iconButtonOf, infoTip, segments, setOpening, setTone, settingRow as settingRowOf, switchControl, textLink, withReason } from "../ui/ui";
 import { moreMenu } from "../ui/menus";
 import { askPermission } from "../ui/permission";
-import { isLinkError } from "../bridge/remote";
+import { appFailure } from "./app-failures";
 import type { DevicesContext } from "./device-context";
 import { type AppItem, type Row } from "./device-context";
 
@@ -338,23 +338,10 @@ export function mountDeviceApps(ctx: DevicesContext): AppsApi {
     ctx.render();
   }
 
-  /** What a failed try says, in plain words and by name. A device that lacks a permission is asked which one. */
+  /** What a failed try says. A device that lacks a permission is asked which one. */
   function failureText(deviceId: string, app: RemoteApp, code: string): string {
-    const name = deviceName(deviceId);
-    if (isLinkError(code)) return t("remoteLost");
-    if (code === "useApplicationsNotAllowed" || code === "notPermitted") return fill(t("appUseNotAllowed"), { name });
-    if (code === "appMirrorNeedsShell") return fill(t("appMirrorNeedsShell"), { app: app.name, name });
-    // The desktop app of an AI client opens there by its saved route, as Open of Open my apps there does.
-    if (code === "appRouteOff" || code === "appRouteFailed") {
-      const through = app.route?.through || t("appRouteSomeDevice");
-      return fill(t(code), { app: app.name, name, through });
-    }
-    if (code === "appQuitSelf" || code === "appNotOpen" || code === "appQuitFailed" || code === "screenLocked") return t(code);
-    if (code === "appMirrorUnsupported") return fill(t("appMirrorUnsupportedNote"), { name });
-    // The device shows four applications to one device at a time, and one application opens once.
-    if (code === "busy" || code === "streamsFull") return fill(t("appMirrorBusy"), { name });
-    if (code === "appMirrorNotAllowed") return fill(t(appsOf(deviceId).mirror?.signOut ? "appMirrorSignOut" : "appMirrorMissing"), { name });
-    return fill(t("appMirrorFailed"), { app: app.name });
+    const words = { app: app.name, name: deviceName(deviceId), through: app.route?.through ?? undefined, signOut: appsOf(deviceId).mirror?.signOut };
+    return appFailure(t, code, words) ?? fill(t("appMirrorFailed"), { app: app.name });
   }
 
   /** Shows an application of the device in a window here, or brings its window to the front. A failure stays in its row until the next try. */
