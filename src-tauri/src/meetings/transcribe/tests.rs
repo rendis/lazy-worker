@@ -219,10 +219,15 @@ fn the_language_of_the_setting_reaches_the_model() {
 fn models_that_are_not_there_tell_the_person_and_the_recording_goes_on() {
     let f = fixture(|_, _, _| Heard::default(), Arc::new(|| Err("meetingsModelsMissing")));
     let id = meeting(&f.vault);
-    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
-    // More chunks than the queue holds: the reader never blocks, and the writer drains what comes.
-    for round in 0..(WAITING + 5) as u64 {
-        talk(&sink, Speaker::You, round * 4000, 1.0, 1.5);
+    let losses: Arc<Losses> = Arc::default();
+    let sink = (f.transcription.consumer())(&id, losses.clone()).unwrap();
+    // More chunks than the queue holds, and the writer drains what comes. It gets the time to do it: on a slow machine its thread
+    // starts late, and a queue that fills up is another story (`stalled_or_disconnected_work_queues_count_final_speech_only`).
+    for round in 0..WAITING + 5 {
+        talk(&sink, Speaker::You, round as u64 * 4000, 1.0, 1.5);
+        if round % 8 == 7 {
+            wait_until("the writer did not drain the queue", || losses.snapshot().len() >= round);
+        }
     }
     sink.send(Signal::Ended { at_ms: 1_000_000 }).unwrap();
     wait_done(&f);
