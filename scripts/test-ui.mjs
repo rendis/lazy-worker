@@ -1431,6 +1431,12 @@ async function run() {
       await card.locator(".confirm-yes").click();
       await floatPage.waitForFunction(() => !document.querySelector(".turn-head[data-answerable]"), null, { timeout: 4000 });
     }
+    // Audio that was lost and is over says nothing here: the person can do nothing about it. A transcription that stopped does.
+    for (const [state, open] of [["partial", "false"], ["interrupted", "true"]]) {
+      await floatPage.goto(`${base}/floating.html?preview&lang=en&size=compact&${state}`);
+      await floatPage.waitForTimeout(1500);
+      assert(await floatPage.locator(".float-warning").getAttribute("data-open") === open, `the notice of a recording that is ${state}`);
+    }
     // The text switch marks what shows: the words as heard until a line has its corrected text, and then the corrected one.
     const pressed = value => floatPage.waitForFunction(value => document.querySelector(".format-switch [aria-pressed='true']")?.dataset.format === value, value, { timeout: 6000 });
     await floatPage.goto(`${base}/floating.html?preview&lang=es&size=compact`);
@@ -1444,6 +1450,19 @@ async function run() {
     await floatPage.locator('.turn-line[data-segment]:not([data-layer="partial"])').first().hover();
     await floatPage.locator(".turn-mark-button").hover();
     assert(await floatPage.locator(".float-scroll").first().evaluate(area => area.scrollWidth <= area.clientWidth), "the tip of the mark button never scrolls the text sideways");
+    // The standard size shows the summary in place of the text, with its own age and button, and the text comes back.
+    const showing = (inside, outside) => floatPage.waitForFunction(([inside, outside]) => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      return box(inside).width > 250 && box(outside).width < 40;
+    }, [inside, outside], { timeout: 4000 });
+    const [textColumn, summaryColumn] = [".float-body > :first-child", ".float-summary-column"];
+    await showing(textColumn, summaryColumn);
+    await floatPage.locator('.float-pane-segments [data-pane="summary"]').click();
+    await showing(summaryColumn, textColumn);
+    assert(await floatPage.locator(".float-summary .summary-section").count() > 0, "the summary shows in the standard size");
+    assert(await floatPage.locator(".float-bar").evaluate(bar => bar.scrollWidth <= bar.clientWidth), "the bar holds its three panes");
+    await floatPage.locator('.float-pane-segments [data-pane="text"]').click();
+    await showing(textColumn, summaryColumn);
     // The title that the first summary gave is the title, and ✓ takes its mark away. With no AI, the name of the call waits.
     const mark = floatPage.locator(".float-title-mark");
     await mark.waitFor({ state: "visible", timeout: 6000 });

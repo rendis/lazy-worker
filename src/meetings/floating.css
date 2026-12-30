@@ -130,7 +130,11 @@ button { font: inherit; color: inherit; }
 .float-pane-segments { flex: none; border-color: transparent; background: transparent; }
 .float-pane-segments button { min-height: 28px; padding-inline: 10px; font-weight: 600; }
 .float-pane-segments svg { width: 16px; height: 16px; }
-.float[data-size="compact"] .float-pane-segments button { min-width: 30px; padding-inline: 6px; }
+/* Three panes, the switch and an hour on the clock fit the smallest width of the standard size (332 px). */
+.float[data-size="compact"] .float-bar { gap: 4px; padding-inline: 12px 6px; }
+.float[data-size="compact"] .float-pane-segments button { min-width: 26px; padding-inline: 4px; }
+.float[data-size="compact"] .float-actions { gap: 0; }
+.float[data-size="compact"] .float-actions .float-button { width: 26px; height: 28px; }
 .float[data-size="compact"] .float-pane-segments button > :not(svg), .float[data-size="minimal"] :is(.float-pane-segments, .format-switch) { display: none; }
 .float .segments .segment-indicator::before { background: color-mix(in srgb, var(--float-glint) 34%, transparent); box-shadow: inset 0 1px 0 var(--float-glint), 0 1px 3px var(--shadow); }
 .float .format-switch { margin-inline: auto 4px; opacity: 1; visibility: visible; border-color: transparent; background: color-mix(in srgb, var(--text) 9%, transparent); transition: opacity var(--motion-fast) ease; }
@@ -273,6 +277,12 @@ button { font: inherit; color: inherit; }
 .float-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 8px 0 12px; }
 .float-summary-column { opacity: 0; padding-inline-start: 0; transition: opacity var(--motion-fade-in) var(--easing); }
 .float[data-size="expanded"] .float-summary-column { opacity: 1; padding-inline-start: 14px; margin-inline-start: 14px; border-inline-start: 1px solid var(--float-line); transition-delay: .12s; }
+/* The standard size shows the summary in place of the transcript. Its own row has the age and the button of the strip. */
+.float[data-size="compact"][data-pane="summary"] .float-body { grid-template-columns: minmax(0, 0fr) minmax(0, 1fr); }
+.float[data-size="compact"][data-pane="summary"] .float-summary-column { opacity: 1; }
+.float[data-size="compact"][data-pane="summary"] .float-body > :first-child { opacity: 0; }
+.float[data-size="compact"][data-pane="summary"] .float-strip { display: none; }
+.float[data-size="expanded"] .float-pane-segments [data-pane="summary"] { display: none; }
 .float[data-size="minimal"] :is(.float-body, .float-strip, .float-notes) { display: none; }
 .float-heading-row { display: flex; align-items: center; gap: 8px; min-height: 30px; min-width: 0; }
 .float-heading { color: var(--secondary); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
