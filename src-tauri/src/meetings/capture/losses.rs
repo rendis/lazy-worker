@@ -58,6 +58,14 @@ pub struct Losses(Mutex<Vec<Loss>>);
 
 impl Losses {
     pub fn record(&self, reason: Reason, start_ms: u64, end_ms: u64) {
+        let word = match reason {
+            Reason::Capture => "capture",
+            Reason::Queue => "queue",
+            Reason::Model => "model",
+            Reason::Storage => "storage",
+            Reason::Interrupted => "interrupted",
+        };
+        crate::journal::event_paced("loss", &[("reason", word.into())], &[("at_ms", start_ms.into()), ("ms", end_ms.saturating_sub(start_ms).into())]);
         crate::meetings::diagnostics::note(format_args!("loss reason={reason:?} start_ms={start_ms} end_ms={end_ms}"));
         let mut span = Loss { reason, start_ms, end_ms: end_ms.max(start_ms) };
         let mut ranges = self.0.lock().unwrap();

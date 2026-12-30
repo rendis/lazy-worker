@@ -514,7 +514,7 @@ pub(crate) mod tests {
         fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
             assert_eq!((device, target), (DEVICE, StreamTarget::PassThrough));
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (ours, mut theirs) = LocalStream::pair().map_err(|_| "sshFailed")?;
+            let (ours, mut theirs) = LocalStream::pair().map_err(crate::journal::because_io("sshFailed"))?;
             let (answer, received) = (self.answer, self.received.clone());
             thread::spawn(move || {
                 let mut data = Vec::new();

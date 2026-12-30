@@ -398,8 +398,8 @@ impl Checks {
     /// that waited for a check that started after it asked takes that one.
     pub fn get(&self, device: &str, again: bool, run: impl FnOnce() -> PassThroughCheck) -> Result<PassThroughCheck, &'static str> {
         let asked = Instant::now();
-        let slot = self.devices.lock().map_err(|_| "workerUnavailable")?.entry(device.to_owned()).or_default().clone();
-        let mut kept = slot.lock().map_err(|_| "workerUnavailable")?;
+        let slot = self.devices.lock().map_err(crate::journal::because("workerUnavailable"))?.entry(device.to_owned()).or_default().clone();
+        let mut kept = slot.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if let Some((at, check)) = kept.as_ref() {
             if !again || *at >= asked {
                 return Ok(check.clone());

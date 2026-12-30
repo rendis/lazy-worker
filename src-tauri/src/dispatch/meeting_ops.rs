@@ -35,7 +35,7 @@ pub(super) async fn run(
         }
         Request::OpenMeetingPrivacySettings { permission } => {
             // Where the person chooses the window of the call, the way back is to choose again.
-            if permission == MeetingPermission::ScreenRecording && controller.lock().map_err(|_| "workerUnavailable")?.meetings.screens().choose_window() {
+            if permission == MeetingPermission::ScreenRecording && controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.screens().choose_window() {
                 return Ok(Value::Null);
             }
             let pane = match permission {
@@ -78,7 +78,7 @@ pub(super) async fn run(
             let (app, remote) = (app.clone(), matches!(origin, Origin::Remote(_)));
             tauri::async_runtime::spawn_blocking(move || meetings::run(request, &app.state::<Controller>(), remote))
                 .await
-                .map_err(|_| "workerUnavailable")?
+                .map_err(crate::journal::because("workerUnavailable"))?
         }
         request @ (Request::GetMeetingsState
         | Request::OpenMeetingAudioSettings

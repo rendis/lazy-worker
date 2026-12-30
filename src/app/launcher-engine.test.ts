@@ -559,3 +559,13 @@ test("a recording that waits goes on from the launcher, and the question of a de
   assert.equal(prompt?.title, "Reunión detectada en Zoom");
   assert.deepEqual(prompt?.actions.map(action => action.exec), [{ kind: "answerMeeting", record: true }, { kind: "answerMeeting", record: false }]);
 });
+
+test("The report of a problem or an idea is found by the words people use, and stays out of the overview", () => {
+  const items = buildItems(sampleSnapshot(), words);
+  for (const query of ["reportar", "bug", "falla", "sugerencia"]) {
+    const found = filterItems(items, query)[0]?.item;
+    assert.equal(found?.id, "report", query);
+    assert.deepEqual(found?.actions[0]?.exec, { kind: "openInApp", route: "report" });
+  }
+  assert.ok(!filterItems(items, "").some(match => match.item.id === "report"));
+});

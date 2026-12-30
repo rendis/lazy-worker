@@ -455,7 +455,7 @@ impl Files {
             _ => {}
         }
         let mut bytes = [0u8; 16];
-        OsRng.try_fill_bytes(&mut bytes).map_err(|_| "filesIo")?;
+        OsRng.try_fill_bytes(&mut bytes).map_err(crate::journal::because("filesIo"))?;
         let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         // The partial file has a short name of its own, so a long name never makes it too long.
         let temp = folder.join(format!(".lw-upload-{id}.part"));

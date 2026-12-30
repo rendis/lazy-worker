@@ -37,7 +37,7 @@ pub(super) async fn run(
             let app = app.clone();
             return tauri::async_runtime::spawn_blocking(move || crate::remote::mailbox::run(&app, origin, request))
                 .await
-                .map_err(|_| "workerUnavailable")?;
+                .map_err(crate::journal::because("workerUnavailable"))?;
         }
         _ => Err("badRequest"),
     }

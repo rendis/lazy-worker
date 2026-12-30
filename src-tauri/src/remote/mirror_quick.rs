@@ -70,7 +70,7 @@ impl Marks {
         if next == data.marks {
             return Ok(());
         }
-        let bytes = serde_json::to_vec_pretty(&Data { marks: next.clone() }).map_err(|_| "remoteIo")?;
+        let bytes = serde_json::to_vec_pretty(&Data { marks: next.clone() }).map_err(crate::journal::because("remoteIo"))?;
         write_atomic(&self.path, &bytes)?;
         data.marks = next;
         Ok(())

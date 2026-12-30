@@ -16,4 +16,10 @@ impl WebPage for Open {
         // Only a web address reaches the shell, which would also start a program or open a file.
         (openable(url) && super::shell::open(url)).then_some(()).ok_or(FAILED)
     }
+
+    /// `ShellExecuteW` may cut an address at 2,083 characters without saying so
+    /// (https://learn.microsoft.com/en-us/archive/blogs/ieinternals/url-length-limits).
+    fn longest(&self) -> usize {
+        2_000
+    }
 }

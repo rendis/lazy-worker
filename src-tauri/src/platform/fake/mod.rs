@@ -13,6 +13,7 @@ mod launcher_window;
 mod link_priority;
 mod login_item;
 mod web_page;
+mod crash_reports;
 mod meeting_audio;
 mod meeting_screen;
 mod meeting_window;
@@ -49,6 +50,7 @@ pub use launcher_window::LauncherWindow;
 pub use link_priority::LinkPriority;
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
+pub use crash_reports::CrashReports;
 pub use meeting_audio::{wav, wav_samples, MeetingAudio};
 pub use meeting_screen::MeetingScreen;
 pub use meeting_window::FloatingWindow;
@@ -98,6 +100,7 @@ pub fn system() -> System {
         clipboard: Arc::new(Clipboard::default()),
         login_item: Arc::new(LoginItem::default()),
         web_page: Arc::new(WebPage::default()),
+        crash_reports: Arc::new(CrashReports::default()),
         settings: Arc::new(SystemSettings::default()),
         app_mirror: Arc::new(AppMirror::default()),
         link_priority: Arc::new(LinkPriority::default()),

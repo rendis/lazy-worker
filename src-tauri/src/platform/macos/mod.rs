@@ -16,6 +16,7 @@ mod link_priority;
 pub mod local;
 mod login_item;
 mod web_page;
+mod crash_reports;
 mod meeting_audio;
 mod meeting_screen;
 pub mod meeting_window;
@@ -76,6 +77,7 @@ pub fn system() -> System {
         clipboard: clipboard(),
         login_item: login_item::adapter(),
         web_page: web_page::adapter(),
+        crash_reports: crash_reports::adapter(),
         settings: settings::adapter(),
         app_mirror: app_mirror::adapter(),
         link_priority: link_priority::adapter(),

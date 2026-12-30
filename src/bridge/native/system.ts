@@ -6,7 +6,7 @@ import type { Language } from "../../i18n/messages";
 import type {
   ActivityAccessibility, ActivityAwake, AppNotification, CaffeinateSettings, LauncherPresetStatus, LauncherShortcut, LauncherShortcutStatus, LauncherSnapshot, LidMode,
   LidStatus, MirrorAutoClose, NotificationPermission, NotificationSettings, Preferences, RunFor, RunningProcess, SoundName, Statuses,
-  Theme, UpdateChannel, UpdateProgress, UpdateStatus,
+  ReportKind, Theme, UpdateChannel, UpdateProgress, UpdateStatus,
 } from "../desktop-types";
 import { defaultLauncherShortcut, defaultWhiteboardShortcut } from "../desktop-types";
 import * as preview from "../preview";
@@ -290,6 +290,20 @@ export const systemBridge = {
   async openReleasesPage(): Promise<void> {
     if (native) return call("openReleasesPage");
     window.open("https://github.com/rendis/lazy-worker/releases", "_blank", "noopener");
+  },
+  /** What a report of a problem would carry about the app, as the person reads it before they send it. */
+  async getReportRecord(): Promise<string> {
+    if (native) return call("getReportRecord");
+    return preview.system.getReportRecord();
+  },
+  /** Opens a new issue on GitHub, filled in. Says whether the person has to paste the rest there, from the clipboard. */
+  async openReport(kind: ReportKind, text: string, record: boolean): Promise<boolean> {
+    if (native) return call("openReport", { kind, text, record });
+    return preview.system.openReport(record);
+  },
+  async copyReport(kind: ReportKind, text: string, record: boolean): Promise<void> {
+    if (native) return call("copyReport", { kind, text, record });
+    return preview.system.copyText(text);
   },
   async getLoginLaunch(): Promise<boolean> {
     return call("getLoginLaunch");

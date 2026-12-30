@@ -228,6 +228,7 @@ fn work(speakers: &Arc<dyn Speakers>, files: &SpeakerFiles, shared: &Shared, com
         Err(code) => {
             // No models or no helper: the writer keeps the voices of the transcriber. Everything it asks is answered None.
             super::diagnostics::note(format_args!("speakers unavailable code={code}"));
+            crate::journal::event("meeting", &[("part", "speakers".into()), ("code", code.into())]);
             answer_none(commands);
             return;
         }
@@ -277,6 +278,7 @@ fn work(speakers: &Arc<dyn Speakers>, files: &SpeakerFiles, shared: &Shared, com
     }
     // The helper failed. The writer keeps what it has.
     super::diagnostics::note(format_args!("speakers failed refresh={generation}"));
+    crate::journal::event("meeting", &[("part", "speakers".into()), ("code", "stopped".into()), ("refresh", generation.into())]);
     drop(session);
     answer_none(commands);
 }

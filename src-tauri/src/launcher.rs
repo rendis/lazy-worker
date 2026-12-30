@@ -312,7 +312,7 @@ fn apply_shortcut_on_main(app: &AppHandle, shortcut: Shortcut) -> Result<(), pla
 pub fn status(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     let prefs = controller
         .lock()
-        .map_err(|_| "workerUnavailable")?
+        .map_err(crate::journal::because("workerUnavailable"))?
         .activity
         .preferences();
     let handle = app.clone();
@@ -321,14 +321,14 @@ pub fn status(app: &AppHandle, controller: &Controller) -> Result<Value, &'stati
         let result = status_on_main(&handle, prefs.launcher_shortcut, prefs.whiteboard_shortcut);
         let _ = tx.send(result);
     })
-    .map_err(|_| "workerUnavailable")?;
+    .map_err(crate::journal::because("workerUnavailable"))?;
     rx.recv_timeout(SHORTCUT_WAIT)
         .unwrap_or(Err("workerUnavailable"))
 }
 
 fn status_on_main(app: &AppHandle, shortcut: Shortcut, reserved: Shortcut) -> Result<Value, &'static str> {
     let system = app.state::<platform::System>();
-    let inner = state(app).inner.lock().map_err(|_| "workerUnavailable")?;
+    let inner = state(app).inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
     inner.binding.status(system.global_shortcut.as_ref(), &shortcut, &reserved, platform::launcher_shortcuts())
 }
 
@@ -571,8 +571,8 @@ pub fn open_in_app(app: &AppHandle, route: &str) -> Result<(), &'static str> {
     }
     crate::presentation::require_visible(app)?;
     hide(app, false);
-    let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
-    reveal::show(&main).map_err(|_| "workerUnavailable")?;
+    let main = app.get_webview_window("main").ok_or_else(crate::journal::missing("workerUnavailable"))?;
+    reveal::show(&main).map_err(crate::journal::because("workerUnavailable"))?;
     if route == "meetings:record" {
         let _ = app.emit_to("main", "meeting-record-requested", ());
     } else {
@@ -662,10 +662,10 @@ pub fn refresh(app: &AppHandle, force: bool) {
 /// Builds a live snapshot of all local state + cached remote device data with zero network I/O.
 pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     let (statuses_val, preferences, recording, held, prompt, vault_unlocked) = {
-        let mut tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let mut tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let preferences = tools.activity.preferences();
         let statuses = tools.statuses();
-        let statuses_val = serde_json::to_value(&statuses).map_err(|_| "workerUnavailable")?;
+        let statuses_val = serde_json::to_value(&statuses).map_err(crate::journal::because("workerUnavailable"))?;
         let view = |rec: crate::meetings::Recording| LauncherRecording {
             id: rec.id,
             paused: rec.paused,
@@ -713,7 +713,7 @@ pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'sta
         .collect();
 
     let (look, host, proxy_installs, installs_loading) = {
-        let inner = state(app).inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = state(app).inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         (
             inner.look,
             inner.host.clone(),
@@ -749,7 +749,7 @@ pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'sta
     };
 
     let (devices, any_device_loading) = {
-        let inner = state(app).inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = state(app).inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let mut loading_any = false;
         let list = raw_devices
             .into_iter()
@@ -808,7 +808,7 @@ pub fn snapshot(app: &AppHandle, controller: &Controller) -> Result<Value, &'sta
         devices,
         mirrors,
     };
-    serde_json::to_value(snap).map_err(|_| "workerUnavailable")
+    serde_json::to_value(snap).map_err(crate::journal::because("workerUnavailable"))
 }
 
 #[cfg(test)]

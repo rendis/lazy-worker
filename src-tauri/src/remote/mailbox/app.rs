@@ -37,8 +37,8 @@ pub fn run(app: &tauri::AppHandle, origin: crate::dispatch::Origin, request: cra
         Request::MailboxPoll => Ok(mailbox.outbox(&peer()?)),
         Request::MailboxRead { id, offset } => mailbox.read(&peer()?, &id, offset),
         Request::MailboxAck { ids } => mailbox.ack(&peer()?, &ids),
-        Request::MailboxList { party } => serde_json::to_value(mailbox.conversation(&party_of(party)?)).map_err(|_| "workerUnavailable"),
-        Request::MailboxSummary => serde_json::to_value(mailbox.summary()).map_err(|_| "workerUnavailable"),
+        Request::MailboxList { party } => serde_json::to_value(mailbox.conversation(&party_of(party)?)).map_err(crate::journal::because("workerUnavailable")),
+        Request::MailboxSummary => serde_json::to_value(mailbox.summary()).map_err(crate::journal::because("workerUnavailable")),
         Request::MailboxCheck { party } => match party_of(party)? {
             Party::Device(id) => mailbox.poll(&id).map(|()| Value::Null).or_else(|code| if code == "notPermitted" { Ok(Value::Null) } else { Err(code) }),
             Party::Peer(_) => Ok(Value::Null),

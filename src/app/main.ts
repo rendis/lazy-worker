@@ -25,6 +25,7 @@ import { mountTools, mountViewHeader, tools, updateQuickStartMode, updateToolSta
 import { mountHome } from "../home/home";
 import { mountOperationProgress } from "./operation-progress";
 import { mountChangelog, releasesSince } from "./changelog";
+import { mountReport } from "./report";
 import { mountOnboarding } from "./onboarding";
 import { mountKeychainRequest } from "./keychain";
 import { mountMeetings } from "../meetings/meetings";
@@ -345,6 +346,7 @@ const onboarding = mountOnboarding({
   },
 });
 const changelog = mountChangelog({ translate, language: preferredLanguage, version: () => runningVersion, onClose: markVersionSeen });
+const report = mountReport(translate);
 const { openPlace, openRoute, followGuide } = createRouter({
   remote: !!remote,
   openView: id => openView(id),
@@ -358,6 +360,7 @@ const { openPlace, openRoute, followGuide } = createRouter({
   showMeetingsModels: role => meetings.showModels(role),
   selectSettings: tab => settings.select(tab),
   openHelp: id => help.open(id),
+  openReport: () => report.open(),
 });
 if (!remote) {
   // "Abrir" in the floating window brings the panel to the Reuniones view, where the meeting runs.
@@ -723,6 +726,7 @@ function applyLanguage(language: Language): void {
     if (remote) banner.render();
     onboarding.render();
     changelog.render();
+    report.render();
     bell?.render();
     guide?.retranslate();
     help.retranslate();

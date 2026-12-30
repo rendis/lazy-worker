@@ -19,6 +19,7 @@ export type RouterHost = {
   selectSettings(tab: "general" | "notifications" | "permissions" | "about"): void;
   /** Opens Help, at an article when given. */
   openHelp(id?: string): void;
+  openReport(): void;
 };
 
 /** Opens notification routes, sidebar places, and guide steps from the outside in. */
@@ -210,6 +211,11 @@ export function createRouter(host: RouterHost) {
     const helpMatch = /^help(?::([a-z-]+))?$/.exec(route);
     if (helpMatch) {
       host.openHelp(helpMatch[1]);
+      return;
+    }
+    // `report` opens the window that reports a problem or an idea, over the view that is open.
+    if (route === "report" && !host.remote) {
+      host.openReport();
       return;
     }
     // `launcher` opens the global floating quick launcher directly.

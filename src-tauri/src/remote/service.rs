@@ -230,7 +230,7 @@ pub fn waiting_words(app: &AppHandle) -> crate::platform::MirrorWords {
 /// gateway is on. The key never leaves this Mac.
 fn provider_serve(app: &AppHandle, peer: &str, server: &str) -> Result<StreamServe, &'static str> {
     let controller = app.try_state::<crate::Controller>().ok_or("providerInvalid")?;
-    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
     let saved = tools
         .activity
         .preferences()
@@ -247,7 +247,7 @@ fn provider_serve(app: &AppHandle, peer: &str, server: &str) -> Result<StreamSer
 /// only. A target it refuses is a security event, with its code only.
 fn pass_through_serve(app: &AppHandle, peer: &str) -> Result<StreamServe, &'static str> {
     let controller = app.try_state::<crate::Controller>().ok_or("passThroughOff")?;
-    let streams = controller.lock().map_err(|_| "workerUnavailable")?.proxy.streams().ok_or("passThroughOff")?;
+    let streams = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.proxy.streams().ok_or("passThroughOff")?;
     let service = app.try_state::<Service>();
     let name = service.as_ref().and_then(|service| service.peer_name(peer).or_else(|| service.device(peer).map(|device| device.name)));
     let (app, peer) = (app.clone(), peer.to_owned());
@@ -1007,7 +1007,7 @@ impl Service {
                 icons.store(id, bundle_id, version, &png)?
             }
         };
-        path.to_str().map(str::to_owned).ok_or("remoteIo")
+        path.to_str().map(str::to_owned).ok_or_else(crate::journal::missing("remoteIo"))
     }
 
     /// Saves the applications that the Devices view shows first for a device that this one controls.

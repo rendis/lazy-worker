@@ -473,7 +473,7 @@ impl Providers {
     /// Starts the gateway of a server on its saved port. A port it cannot bind is reported, and
     /// nothing else happens.
     pub fn start(&self, server: &ProviderServer) -> Result<(), &'static str> {
-        let mut saved = self.0.saved.lock().map_err(|_| "workerUnavailable")?;
+        let mut saved = self.0.saved.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if saved.get(&server.id).is_some_and(Gateway::is_running) {
             return Ok(());
         }
@@ -738,7 +738,7 @@ impl Providers {
             .ok_or("restartRouteChanged")?;
         let (device, streams) = place(&app.route)?;
         let relay = pass_through::Relay::start_on(port, wait, &device, pass_through::Admission::Open { client: app.name.clone() }, streams)?;
-        self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(entry.launch.clone(), relay);
+        self.0.relays.lock().map_err(crate::journal::because("workerUnavailable"))?.insert(entry.launch.clone(), relay);
         self.0.sessions.add(Session {
             launch: entry.launch.clone(),
             server: format!("{device}:pass-through-app"),
@@ -819,11 +819,11 @@ impl Providers {
             .0
             .lost
             .lock()
-            .map_err(|_| "workerUnavailable")?
+            .map_err(crate::journal::because("workerUnavailable"))?
             .iter()
             .find(|lost| lost.entry.client == client && matches!(lost.entry.listener, launches::Listener::Open { .. }))
             .cloned();
-        let bundle = crate::proxy::desktop_bundle(client).ok_or("proxyLaunchFailed")?;
+        let bundle = crate::proxy::desktop_bundle(client).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
         let processes = &*self.0.processes;
         if let Some(lost) = lost {
             if launches::alive(processes, &lost.entry) && desktop.pid(bundle) == Some(lost.entry.pid) {
@@ -927,7 +927,7 @@ impl Providers {
         };
         let gateway = Gateway::start_relay(config, self.0.sessions.clone(), self.0.log.clone(), relay)?;
         let port = gateway.port();
-        self.0.own.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), gateway);
+        self.0.own.lock().map_err(crate::journal::because("workerUnavailable"))?.insert(launch.clone(), gateway);
         self.start_session(launch, &key, Route::Own, None, delivery, |token| launch::plan(client, server, port, token, model, None, shell))
     }
 
@@ -954,7 +954,7 @@ impl Providers {
             relay.track(copy.used.clone());
         }
         let port = relay.port();
-        self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), relay);
+        self.0.relays.lock().map_err(crate::journal::because("workerUnavailable"))?.insert(launch.clone(), relay);
         self.start_session_with(launch, &key, token, Route::Own, None, delivery, |token| {
             Ok(launch::pass_through_plan(client, &pass_through::proxy_url(port, token), shell))
         })
@@ -1004,14 +1004,14 @@ impl Providers {
         permit: Option<(Box<dyn Send>, Arc<AtomicBool>)>,
     ) -> Result<(), &'static str> {
         let id = owner.client.as_str();
-        let bundle = crate::proxy::desktop_bundle(id).ok_or("proxyLaunchFailed")?;
+        let bundle = crate::proxy::desktop_bundle(id).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
         if desktop.pid(bundle).is_some() {
             return Err("passThroughAppRunning");
         }
         let relay = pass_through::Relay::start(device, pass_through::Admission::Open { client: name.to_owned() }, streams)?;
-        let plan = crate::proxy::desktop_launch(id, relay.port()).ok_or("proxyLaunchFailed")?;
+        let plan = crate::proxy::desktop_launch(id, relay.port()).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
         let launch = random_hex(8);
-        self.0.relays.lock().map_err(|_| "workerUnavailable")?.insert(launch.clone(), relay);
+        self.0.relays.lock().map_err(crate::journal::because("workerUnavailable"))?.insert(launch.clone(), relay);
         // A session holds the listener until the app's process exits, as a token holds a gateway.
         // Its token and its name open no gateway: no provider server has that name.
         self.0.sessions.add(Session {

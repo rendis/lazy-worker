@@ -234,6 +234,8 @@ export type HubShareList = {
 export type BridgedShare = { device: string; name: string; passThrough: boolean; providers: SharedProviderServer[] };
 /** The models a provider server of a paired device lists with its own key there, for each side. Names only. */
 export type ProviderModelList = { anthropic: string[]; responses: string[] };
+/** What a report is about (`journal::report::Kind`). */
+export type ReportKind = "problem" | "idea";
 export type NotificationMode = "off" | "app" | "system";
 export type SoundName = "tink" | "pop" | "glass";
 export type NotificationSettings = { mode: NotificationMode; sound: boolean; soundName: SoundName };

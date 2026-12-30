@@ -261,6 +261,15 @@ pub enum Request {
     /// Opens a web link from a mailbox message in the default browser of the person at this window.
     /// The address came from another device, so `links::validate` checks it again.
     OpenLink { url: String },
+    /// What a report of a problem would carry about the app: the journal in the words of a report. The person reads it first.
+    GetReportRecord,
+    /// Opens a new issue of the project in the browser, filled in. With `record` it carries the journal. The person sends it there.
+    /// It answers whether they have to paste the rest, which is then on the clipboard.
+    OpenReport { kind: crate::journal::report::Kind, text: String, record: bool },
+    /// Copies the same report as text, for whoever sends it in another way.
+    CopyReport { kind: crate::journal::report::Kind, text: String, record: bool },
+    /// An error of the page of this window: its type and its place in our scripts, never its text.
+    RecordPageFault { error: crate::journal::page::Fault, script: String, line: u32, column: u32 },
     /// The page of the window that sends it has painted, so that window may show. It names no
     /// window: the one that sent it is the only one it shows.
     WindowReady,

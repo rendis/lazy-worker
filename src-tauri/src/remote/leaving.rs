@@ -50,7 +50,7 @@ impl Leaving {
         let mut data = self.lock();
         let mut next = data.devices.clone();
         edit(&mut next);
-        let bytes = serde_json::to_vec_pretty(&Data { devices: next.clone() }).map_err(|_| "remoteIo")?;
+        let bytes = serde_json::to_vec_pretty(&Data { devices: next.clone() }).map_err(crate::journal::because("remoteIo"))?;
         write_atomic(&self.path, &bytes)?;
         data.devices = next;
         Ok(())

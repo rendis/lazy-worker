@@ -27,7 +27,7 @@ impl ScreenAssets {
             return Err("whiteboardAssetTooLarge");
         }
         let mime = sniff_safe_image_mime(&bytes).ok_or("whiteboardUnsupportedMedia")?;
-        let mut images = self.0.lock().map_err(|_| "workerUnavailable")?;
+        let mut images = self.0.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if images.len() >= 1024
             || images.values().map(Vec::len).sum::<usize>() + bytes_len > MAX_SESSION
         {

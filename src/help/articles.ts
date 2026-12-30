@@ -57,7 +57,7 @@ export type HelpStep = HelpWhere & { title: Message; text: Message; shot?: HelpS
 /** A line of "If something fails", alone when every system can need it. */
 export type HelpTrouble = Message | (HelpWhere & { line: Message });
 
-export type HelpId = "what-is" | "platforms" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "linux-use" | "control-windows";
+export type HelpId = "what-is" | "report" | "platforms" | "home" | "menu-bar" | "record" | "speakers" | "summary" | "reprocess" | "organize" | "whiteboard" | "pair" | "permissions" | "permissions-macos" | "control" | "apps" | "files" | "terminal" | "mailbox" | "update" | "no-connect" | "ai-open" | "providers" | "share" | "keep-awake" | "appear-active" | "launcher" | "windows-limits" | "windows-use" | "linux-use" | "control-windows";
 
 export type HelpArticle = HelpWhere & {
   id: HelpId;
@@ -142,6 +142,19 @@ export const articles: readonly HelpArticle[] = [
     trouble: ["helpMenuBarTrouble1", "helpMenuBarTrouble2"],
     related: ["launcher","what-is"],
     go: {"label":"settings","place":{"view":"settings","press":"#settings-tab-general","spot":"#launcher-shortcut-setting"}},
+  },
+  {
+    id: "report", topic: "start", icon: "message-square",
+    title: "reportTitle", summary: "helpReportSummary",
+    steps: [
+      { title: "helpReportStep1", text: "helpReportStep1Text", shot: { alt: "helpReportStep1Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-about"}],"target":"#report-row"} } },
+      { title: "helpReportStep2", text: "helpReportStep2Text", shot: { alt: "helpReportStep2Alt", scene: {"open":[{"click":".sidebar [data-view=\"settings\"]"},{"click":"#settings-tab-about"},{"click":"#report-row"}],"target":".report-record-part","frame":".report-window"} } },
+      { title: "helpReportStep3", text: "helpReportStep3Text" },
+    ],
+    tip: "helpReportTip",
+    trouble: ["helpReportTrouble1", "helpReportTrouble2"],
+    related: ["what-is","platforms"],
+    go: {"label":"reportTitle","place":{"view":"settings","press":"#settings-tab-about","spot":"#report-row"}},
   },
   {
     id: "platforms", topic: "start", icon: "table-2",

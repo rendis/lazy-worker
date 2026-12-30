@@ -1,0 +1,13 @@
+# Lazy Worker fills `text` through the link (src-tauri/src/journal/report.rs), so keep this id.
+name: Idea
+description: Something that would make Lazy Worker better
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: text
+    attributes:
+      label: What would you improve?
+      description: What you would like to be able to do, and what for. Any language is fine. This issue is public.
+    validations:
+      required: true

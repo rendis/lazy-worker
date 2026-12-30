@@ -345,6 +345,8 @@ export type LauncherWords = {
   read: string;
   /** Where an article lives: "Help". */
   help: string;
+  report?: string;
+  reportAbout?: string;
   whiteboard?: string;
   boardLibrary?: string;
   annotateScreen?: string;
@@ -1361,6 +1363,30 @@ export function buildItems(
       ],
     });
   }
+
+  // The way to tell us about a problem or an idea. It never crowds the empty overview either.
+  items.push({
+    id: "report",
+    section: "help",
+    title: w.report ?? "Report a problem or an idea",
+    subtitle: w.reportAbout ?? w.help,
+    origin: { kind: "local", label: w.help },
+    glyph: "message-square",
+    keywords: ["report", "reportar", "problem", "problema", "bug", "error", "falla", "fallo", "issue", "crash", "feedback", "idea", "mejora", "sugerencia", "suggestion", "github"],
+    priority: 390,
+    actions: [
+      {
+        id: "report",
+        label: w.openInApp,
+        glyph: "message-square",
+        intents: ["open"],
+        tone: "primary",
+        closes: true,
+        restoresFocus: false,
+        exec: { kind: "openInApp", route: "report" },
+      },
+    ],
+  });
 
   // 9. The articles of Help, found by their title and words. They never crowd the empty overview.
   for (const article of help) {

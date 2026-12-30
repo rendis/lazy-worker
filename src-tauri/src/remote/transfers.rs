@@ -420,7 +420,7 @@ impl Shared {
 
     fn upload(&self, id: u64, device: &str, root: &str, dir: &str, local: &Path, stop: &AtomicBool) -> Result<(), &'static str> {
         let mut file = File::open(local).map_err(|_| "filesNotFound")?;
-        let meta = file.metadata().map_err(|_| "filesIo")?;
+        let meta = file.metadata().map_err(crate::journal::because_io("filesIo"))?;
         if !meta.is_file() {
             return Err("filesNotRegular");
         }
@@ -465,7 +465,7 @@ impl Shared {
     /// Sends one file to the mailbox of a device, with the same chunks as an upload.
     fn mailbox_send(&self, id: u64, device: &str, item: &str, local: &Path, stop: &AtomicBool) -> Result<(), &'static str> {
         let mut file = File::open(local).map_err(|_| "filesNotFound")?;
-        let meta = file.metadata().map_err(|_| "filesIo")?;
+        let meta = file.metadata().map_err(crate::journal::because_io("filesIo"))?;
         if !meta.is_file() {
             return Err("filesNotRegular");
         }
@@ -542,7 +542,7 @@ impl Shared {
                 break Err("remoteFailed");
             }
         };
-        let outcome = outcome.and_then(|()| out.sync_all().map_err(|_| "filesIo"));
+        let outcome = outcome.and_then(|()| out.sync_all().map_err(crate::journal::because_io("filesIo")));
         if outcome.is_err() {
             let _ = fs::remove_file(part);
         }
@@ -561,7 +561,7 @@ impl Shared {
         let mut out = OpenOptions::new().write(true).create_new(true).open(&part).map_err(|_| "filesDenied")?;
         let outcome = self.fetch(id, device, root, path, size, &mut out, stop);
         let outcome = outcome.and_then(|()| {
-            out.sync_all().map_err(|_| "filesIo")?;
+            out.sync_all().map_err(crate::journal::because_io("filesIo"))?;
             fs::rename(&part, local).map_err(|_| "filesDenied")
         });
         if outcome.is_err() {

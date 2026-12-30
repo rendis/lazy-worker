@@ -57,7 +57,7 @@ fn load_or_create_device_id(path: &Path) -> Result<DeviceId, &'static str> {
     let id = DeviceId::parse(&crate::sealed::random_hex(16))?;
     write_new(path, format!("{}\n", id.0).as_bytes())?;
     // A second writer may have won the race, so read back the stored one.
-    let text = read_small(path)?.ok_or("remoteIo")?;
+    let text = read_small(path)?.ok_or_else(crate::journal::missing("remoteIo"))?;
     DeviceId::parse(text.trim_end_matches('\n'))
 }
 
@@ -127,7 +127,7 @@ fn generate_key(private: &Path, public: &Path, id: &DeviceId) -> Result<(), &'st
 }
 
 fn path_str(path: &Path) -> Result<&str, &'static str> {
-    path.to_str().ok_or("remoteIo")
+    path.to_str().ok_or_else(crate::journal::missing("remoteIo"))
 }
 
 /// Runs `ssh-keygen` with a fixed path, no shell, and no input.

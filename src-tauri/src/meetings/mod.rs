@@ -387,7 +387,7 @@ fn run_profile(
     controller: &Controller, engine: Option<settings::Engine>, model: Option<String>, effort: Option<settings::Effort>,
 ) -> Result<(Arc<summary::Summaries>, settings::Profile), &'static str> {
     let (summaries, engines, saved) = {
-        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
         (tools.meetings.summaries(), tools.meetings.engines(), tools.activity.preferences().meetings.summary)
     };
     let profile = saved.clone().chosen(engine, model, effort);
@@ -422,7 +422,7 @@ fn check_listed(listed: &[engine::effort::ModelChoice], model: &str, effort: Opt
 }
 
 fn json<T: Serialize>(value: T) -> Result<Value, &'static str> {
-    serde_json::to_value(value).map_err(|_| "workerUnavailable")
+    serde_json::to_value(value).map_err(crate::journal::because("workerUnavailable"))
 }
 
 /// A name or a query from the webview: one bounded line of text.
@@ -450,13 +450,13 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
     use Request::*;
     {
         let vault = readable(controller)?;
-        let recorder = controller.lock().map_err(|_| "workerUnavailable")?.meetings.recorder();
+        let recorder = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.recorder();
         if vault.shut() && !passes_shut(&request, recorder.recording().map(|recording| recording.id).as_deref()) {
             return Err(vault::LOCKED);
         }
     }
     match request {
-        GetMeetingsState => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.state()),
+        GetMeetingsState => json(controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.state()),
         SaveMeetingsSettings { mut settings } => {
             settings.validate()?;
             let (vault, current) = vault_of(controller)?;
@@ -467,7 +467,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
                 || (settings.format_enabled && settings.format.engine != settings::Engine::Unset);
             save(controller, |current| *current = settings)?;
             if resume {
-                let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+                let summaries = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries();
                 std::thread::spawn(move || summaries.resume());
             }
             Ok(Value::Null)
@@ -477,7 +477,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             save(controller, |current| *current.profile_mut(role) = profile)?;
             // The meetings that waited for an engine get their summaries now, with no lock of the app held.
             if role == settings::Role::Summary {
-                let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+                let summaries = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries();
                 std::thread::spawn(move || summaries.resume());
             }
             Ok(Value::Null)
@@ -485,14 +485,14 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         SetMeetingLiveFormat { on } => save(controller, |current| current.live_format = on),
         SetMeetingAutoOrganize { on } => save(controller, |current| current.auto_organize = on),
         SetMeetingSpeechModel { engine } => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.switch_speech_model(engine)?;
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.switch_speech_model(engine)?;
             Ok(Value::Null)
         }
         // Capture and detection. The recorder works with no lock of the app held: starting waits for the vault.
         GetMeetingSources => json(recorder_of(controller)?.sources()),
         CreateMeetingNotes => json(recorder_of(controller)?.create_notes()?),
         RetryMeetingTranscription { id } => {
-            let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+            let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
             if tools.meetings.recorder().recording().is_none_or(|active| active.id != id) {
                 return Err("meetingNoRecording");
             }
@@ -523,11 +523,11 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         // Engines. A call to a service waits for it, so it runs with no lock of the app held.
         TestMeetingEngine { role } => {
-            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            let engines = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines();
             json(engines.test(role)?)
         }
         ListMeetingModels { plan, server } => {
-            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            let engines = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines();
             let engine = match (plan, server) {
                 (Some(plan), None) => settings::Engine::Plan { plan, model: None },
                 (None, Some(server)) => {
@@ -540,36 +540,36 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             json(engines.list_models(&engine)?)
         }
         GetMeetingBalance { server } => {
-            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            let engines = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines();
             settings::Engine::Provider { server: server.clone(), model: "list".into(), suggested: false }.validate()?;
             json(engines.balance(&server)?)
         }
         StartMeetingPlanSignIn { plan } => {
-            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            let engines = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines();
             json(engines.plans().start(plan)?)
         }
         CancelMeetingPlanSignIn => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().cancel();
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines().plans().cancel();
             Ok(Value::Null)
         }
         PollMeetingPlanSignIn => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().poll_now();
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines().plans().poll_now();
             Ok(Value::Null)
         }
         RefreshMeetingPlanUsage => {
-            let engines = controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines();
+            let engines = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines();
             for plan in [settings::Plan::Chatgpt, settings::Plan::Copilot] {
                 engines.read_usage(plan, std::time::Duration::from_secs(60));
             }
             json(engines.plans().state())
         }
         SignOutMeetingPlan { plan } => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.engines().plans().sign_out(plan);
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines().plans().sign_out(plan);
             Ok(Value::Null)
         }
         UpdateMeetingSummary { id: meeting } => {
             id(&meeting)?;
-            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            let summaries = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries();
             summaries.update(&meeting)?;
             Ok(Value::Null)
         }
@@ -587,18 +587,18 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         GetMeetingTrial { id: meeting } => {
             id(&meeting)?;
-            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            let summaries = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries();
             json(summaries.trial(&meeting))
         }
         KeepMeetingTrial { id: meeting } => {
             id(&meeting)?;
-            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            let summaries = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries();
             summaries.keep_trial(&meeting)?;
             Ok(Value::Null)
         }
         DropMeetingTrial { id: meeting } => {
             id(&meeting)?;
-            let summaries = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries();
+            let summaries = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries();
             summaries.drop_trial(&meeting);
             Ok(Value::Null)
         }
@@ -612,7 +612,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         GetMeetingOrganization => json(made(controller)?.organization_view()?),
         OrganizeMeetings { op } => {
             op.validate()?;
-            let organizer = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries().organizer();
+            let organizer = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries().organizer();
             let reply = made(controller)?.organize(&op)?;
             // A type that the person named gets its other language from the engine, once, in the background.
             if let Some((key, typed, language)) = reply.translate.clone() {
@@ -622,24 +622,24 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         ReorganizeMeetings { step } => {
             step.validate()?;
-            let organizer = controller.lock().map_err(|_| "workerUnavailable")?.meetings.summaries().organizer();
+            let organizer = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.summaries().organizer();
             organizer.reorganize(&step)
         }
         DownloadMeetingModel { model } => {
-            let models = controller.lock().map_err(|_| "workerUnavailable")?.meetings.models();
+            let models = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.models();
             models.download(model)?;
             Ok(Value::Null)
         }
         PauseMeetingModel { model } => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.models().pause(model);
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.models().pause(model);
             Ok(Value::Null)
         }
         CancelMeetingModel { model } => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.models().cancel(model);
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.models().cancel(model);
             Ok(Value::Null)
         }
         DeleteMeetingModel { model } => {
-            let models = controller.lock().map_err(|_| "workerUnavailable")?.meetings.models();
+            let models = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.models();
             models.delete(model)?;
             Ok(Value::Null)
         }
@@ -677,7 +677,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         // Words and meaning together (`search`). The model of meaning is optional: without it the answer is words only.
         SearchMeetings { query, filter } => {
             text(&query)?;
-            let search = controller.lock().map_err(|_| "workerUnavailable")?.meetings.search();
+            let search = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.search();
             let mut answer = if vault_of(controller)?.0.state().exists { search.search(&query, &filter)? } else { search::Answer::default() };
             let live = hidden_from(remote, controller)?;
             answer.hits.retain(|hit| !live.contains(&hit.item.id));
@@ -717,7 +717,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             let vault = vault_of(controller)?.0;
             // With no engine nothing writes the summary of the whole again: what the other one said goes to the notes.
             let (language, unset) = {
-                let preferences = controller.lock().map_err(|_| "workerUnavailable")?.activity.preferences();
+                let preferences = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.activity.preferences();
                 let spanish = crate::preferences::speaks_spanish(preferences.language);
                 (if spanish { export::Language::Es } else { export::Language::En }, preferences.meetings.summary.engine == settings::Engine::Unset)
             };
@@ -787,7 +787,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         ListMyMeetingVoiceInputs => {
             let (voice, recorder) = {
-                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
                 if !tools.meetings.state().supported {
                     return Err(UNSUPPORTED);
                 }
@@ -801,7 +801,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
         }
         AskMeetingMicrophone => {
             let audio = {
-                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
                 if !tools.meetings.state().supported {
                     return Err(UNSUPPORTED);
                 }
@@ -817,7 +817,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             if recorder.recording().is_some() {
                 return Ok(Value::Null);
             }
-            let audio = controller.lock().map_err(|_| "workerUnavailable")?.meetings.audio.clone();
+            let audio = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.audio.clone();
             // The system's question waits for the person, so no lock of the app is held while it shows.
             ask_system_audio(audio.as_ref())?;
             Ok(Value::Null)
@@ -832,7 +832,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
                 None => crate::platform::Language::Auto,
             };
             let (voice, recorder, engine) = {
-                let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+                let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
                 if !tools.meetings.state().supported {
                     return Err(UNSUPPORTED);
                 }
@@ -856,16 +856,16 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             Ok(Value::Null)
         }
         FinishMyMeetingVoice => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().finish();
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.voice().finish();
             Ok(Value::Null)
         }
         CloseMyMeetingVoice => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().close();
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.voice().close();
             Ok(Value::Null)
         }
-        WatchMyMeetingVoice => json(controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().progress()),
+        WatchMyMeetingVoice => json(controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.voice().progress()),
         CancelMyMeetingVoice => {
-            controller.lock().map_err(|_| "workerUnavailable")?.meetings.voice().cancel();
+            controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.voice().cancel();
             Ok(Value::Null)
         }
         DeleteMyMeetingVoice => {
@@ -890,7 +890,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
 /// vault, and the webview has warned the person before it asks. A dialog that is cancelled answers `null`.
 pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str, language: export::Language) -> Result<Value, &'static str> {
     use tauri_plugin_dialog::DialogExt;
-    if !controller.lock().map_err(|_| "workerUnavailable")?.meetings.state().supported {
+    if !controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.state().supported {
         return Err(UNSUPPORTED);
     }
     let vault = readable(controller)?;
@@ -906,7 +906,7 @@ pub fn export_to_file(app: &tauri::AppHandle, controller: &Controller, id: &str,
         return Ok(Value::Null);
     };
     let path = path.into_path().map_err(|_| "badRequest")?;
-    std::fs::write(path, export::markdown(&meeting, folder.as_deref(), language, !meeting.summary_only, owner_name(controller).as_deref())).map_err(|_| "saveFailed")?;
+    std::fs::write(path, export::markdown(&meeting, folder.as_deref(), language, !meeting.summary_only, owner_name(controller).as_deref())).map_err(crate::journal::because_io("saveFailed"))?;
     Ok(Value::Bool(true))
 }
 
@@ -917,7 +917,7 @@ fn owner_name(controller: &Controller) -> Option<String> {
 
 /// The names of voices. Like the recorder, it works with no lock of the app held.
 fn naming_of(controller: &Controller) -> Result<Arc<naming::Naming>, &'static str> {
-    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
     if !tools.meetings.state().supported {
         return Err(UNSUPPORTED);
     }
@@ -945,7 +945,7 @@ fn ask_system_audio(audio: &dyn platform::MeetingAudio) -> Result<(), &'static s
 }
 
 fn recorder_of(controller: &Controller) -> Result<Arc<Recorder>, &'static str> {
-    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
     if !tools.meetings.state().supported {
         return Err(UNSUPPORTED);
     }
@@ -959,7 +959,7 @@ fn hidden_from(remote: bool, controller: &Controller) -> Result<Vec<String>, &'s
     if !remote {
         return Ok(Vec::new());
     }
-    let recorder = controller.lock().map_err(|_| "workerUnavailable")?.meetings.recorder();
+    let recorder = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.recorder();
     Ok(hidden(remote, recorder.recording().into_iter().chain(recorder.held()).map(|recording| recording.id).collect()))
 }
 
@@ -977,7 +977,7 @@ fn refuse_live(hidden: &[String], meeting: &str) -> Result<(), &'static str> {
 fn settle_parts(controller: &Controller, meetings: &[&str]) -> Result<(), &'static str> {
     let naming = naming_of(controller)?;
     let (summaries, set) = {
-        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let settings = tools.activity.preferences().meetings;
         (tools.meetings.summaries(), settings.summaries_enabled && settings.summary.engine != settings::Engine::Unset)
     };
@@ -999,7 +999,7 @@ pub fn title_at(app: Option<&str>, started_at: u64) -> String {
 }
 
 fn vault_of(controller: &Controller) -> Result<(Arc<Vault>, Settings), &'static str> {
-    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
     Ok((tools.meetings.vault(), tools.activity.preferences().meetings))
 }
 
@@ -1062,7 +1062,7 @@ fn passes_shut(request: &Request, running: Option<&str>) -> bool {
 
 /// Saves one change to the settings, with the rest of the preferences as they are.
 fn save(controller: &Controller, change: impl FnOnce(&mut Settings)) -> Result<Value, &'static str> {
-    let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+    let mut tools = controller.lock().map_err(crate::journal::because("saveFailed"))?;
     let mut preferences = tools.activity.preferences();
     preferences.change_meetings(change);
     tools.activity.save_preferences(preferences)?;

@@ -139,7 +139,7 @@ fn read_lines(layout: &Layout) -> Result<Vec<String>, &'static str> {
 
 /// The key pinned for a peer, if any.
 pub fn pinned(layout: &Layout, peer: &DeviceId) -> Result<Option<HostKey>, &'static str> {
-    let _guard = FILE_LOCK.lock().map_err(|_| "remoteIo")?;
+    let _guard = FILE_LOCK.lock().map_err(crate::journal::because("remoteIo"))?;
     let wanted = alias(peer);
     Ok(read_lines(layout)?
         .iter()
@@ -153,7 +153,7 @@ pub fn pinned(layout: &Layout, peer: &DeviceId) -> Result<Option<HostKey>, &'sta
 /// that we did not write.
 pub fn pin(layout: &Layout, peer: &DeviceId, key: &HostKey) -> Result<(), &'static str> {
     check_key(&key.kind, &key.key)?;
-    let _guard = FILE_LOCK.lock().map_err(|_| "remoteIo")?;
+    let _guard = FILE_LOCK.lock().map_err(crate::journal::because("remoteIo"))?;
     let wanted = alias(peer);
     let new_line = format!("{wanted} {} {}", key.kind, key.key);
     let lines = read_lines(layout)?;
@@ -183,7 +183,7 @@ pub fn pin(layout: &Layout, peer: &DeviceId, key: &HostKey) -> Result<(), &'stat
 
 /// Removes the entry of a peer. Every other line stays as it is.
 pub fn unpin(layout: &Layout, peer: &DeviceId) -> Result<(), &'static str> {
-    let _guard = FILE_LOCK.lock().map_err(|_| "remoteIo")?;
+    let _guard = FILE_LOCK.lock().map_err(crate::journal::because("remoteIo"))?;
     let wanted = alias(peer);
     let lines = read_lines(layout)?;
     let kept: Vec<String> = lines

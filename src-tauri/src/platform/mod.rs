@@ -31,6 +31,7 @@ mod launcher_window;
 mod link_priority;
 pub mod login_item;
 pub mod web_page;
+mod crash_reports;
 mod meeting_audio;
 pub mod meeting_screen;
 mod meeting_window;
@@ -170,6 +171,7 @@ pub use launcher_window::LauncherWindow;
 pub use link_priority::{LinkPriority, LINK_PRIORITY_CANCELED};
 pub use login_item::LoginItem;
 pub use web_page::WebPage;
+pub use crash_reports::{Crash, PROGRAM, CrashReports, Frame as CrashFrame};
 pub use meeting_audio::{AudioProcess, AudioSession, Channel, Command, Event, InputDevice, MeetingAudio, Message, MicrophoneAccess, Route, Source, SAMPLE_RATE};
 pub use meeting_screen::{MeetingScreen, ScreenSession};
 pub use meeting_window::{FloatingWindow, Frame, Look, Native};
@@ -203,7 +205,7 @@ pub use whiteboard_host::{
 // Files that only this user reads, and what the vault of Meetings needs to keep a secret off the disk and out of swap.
 #[cfg(test)]
 pub use channel_secure::{core_dump_limit, mode as file_mode, open_to_everyone};
-pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, lock_memory, make_private, open_private, read_at, sync, sync_dir, write_at};
+pub use channel_secure::{append_private, check_private, create_private_dir, disable_core_dumps, in_program, lock_memory, make_private, open_private, read_at, sync, sync_dir, write_at};
 
 /// What the domain asks about files and folders that the standard library does not say on every system.
 pub use private::ensure_private_dir;
@@ -317,6 +319,7 @@ pub struct System {
     pub clipboard: Arc<dyn Clipboard>,
     pub login_item: Arc<dyn LoginItem>,
     pub web_page: Arc<dyn WebPage>,
+    pub crash_reports: Arc<dyn CrashReports>,
     pub settings: Arc<dyn SystemSettings>,
     pub app_mirror: Arc<dyn AppMirror>,
     pub link_priority: Arc<dyn LinkPriority>,

@@ -318,7 +318,7 @@ impl Data {
     }
 
     fn to_bytes(&self) -> Result<Vec<u8>, &'static str> {
-        serde_json::to_vec_pretty(self).map_err(|_| "remoteIo")
+        serde_json::to_vec_pretty(self).map_err(crate::journal::because("remoteIo"))
     }
 }
 

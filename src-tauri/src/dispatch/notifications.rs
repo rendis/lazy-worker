@@ -51,7 +51,7 @@ pub(super) async fn run(
             tauri::async_runtime::spawn_blocking(move || crate::notifications::permission(&handle))
                 .await
                 .map(|status| Value::String(status.into()))
-                .map_err(|_| "workerUnavailable")
+                .map_err(crate::journal::because("workerUnavailable"))
         }
         Request::RequestNotificationPermission => {
             crate::notifications::request_permission(app);

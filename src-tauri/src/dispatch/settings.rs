@@ -19,11 +19,11 @@ pub(super) async fn run(
             if !app.state::<FirstRun>().0 {
                 return json(false);
             }
-            let panel = app.get_webview_window("main").ok_or("workerUnavailable")?;
-            if panel.is_fullscreen().map_err(|_| "workerUnavailable")? || panel.is_maximized().map_err(|_| "workerUnavailable")? {
+            let panel = app.get_webview_window("main").ok_or_else(crate::journal::missing("workerUnavailable"))?;
+            if panel.is_fullscreen().map_err(crate::journal::because("workerUnavailable"))? || panel.is_maximized().map_err(crate::journal::because("workerUnavailable"))? {
                 return json(false);
             }
-            panel.maximize().map_err(|_| "workerUnavailable")?;
+            panel.maximize().map_err(crate::journal::because("workerUnavailable"))?;
             json(true)
         }
         Request::GetSystemLanguage => {
@@ -41,8 +41,19 @@ pub(super) async fn run(
             crate::links::validate(&url)?;
             app.state::<crate::platform::System>().web_page.open(&url).map(|()| Value::Null).map_err(|_| "openLinkFailed")
         }
-        // `dispatch` answers it for the window that sent it. Here there is no window, and a device is refused before.
-        Request::WindowReady => Err("notPermitted"),
+        Request::GetReportRecord => json(report_record(app).await?.whole()),
+        Request::OpenReport { kind, text, record } => {
+            let web_page = app.state::<crate::platform::System>().web_page.clone();
+            let sending = report(app, kind, text, record).await?.sending(web_page.longest());
+            if let Some(paste) = &sending.paste {
+                crate::clipboard::write(paste)?;
+            }
+            web_page.open(&sending.link).map_err(|_| "openLinkFailed")?;
+            json(sending.paste.is_some())
+        }
+        Request::CopyReport { kind, text, record } => crate::clipboard::write(&report(app, kind, text, record).await?.text()).map(|()| Value::Null),
+        // `dispatch` answers them for the window that sent them. Here there is no window, and a device is refused before.
+        Request::WindowReady | Request::RecordPageFault { .. } => Err("notPermitted"),
         Request::GetLoginLaunch => {
             json(app.state::<crate::platform::System>().login_item.enabled()?)
         }
@@ -145,6 +156,28 @@ pub(super) async fn run(
     }
 }
 
+/// The journal in the words of a report, with the crashes of this run that the system wrote down.
+async fn report_record(app: &AppHandle) -> Result<journal::report::Record, &'static str> {
+    let system = app.state::<crate::platform::System>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        journal::note_crashes(system.crash_reports.as_ref());
+        let version = system.device.system_major().map_or_else(String::new, |major| format!(" {major}"));
+        journal::report::Record::now(&format!("{}{version} {}", std::env::consts::OS, std::env::consts::ARCH))
+    })
+    .await
+    .map_err(journal::because("workerUnavailable"))
+}
+
+async fn report(app: &AppHandle, kind: journal::report::Kind, text: String, record: bool) -> Result<journal::report::Report, &'static str> {
+    let text = text.trim().to_owned();
+    if text.is_empty() || text.chars().count() > journal::report::MAX_TEXT {
+        return Err("badRequest");
+    }
+    // The journal says nothing about an idea.
+    let record = if record && kind == journal::report::Kind::Problem { Some(report_record(app).await?) } else { None };
+    Ok(journal::report::Report { kind, text, record })
+}
+
 /// The preferences as one origin may read them. Every proxy app says whether it has its own command
 /// (`custom`). A remote origin never gets the command text, because it can hold a secret.
 pub(super) fn preferences_view(preferences: &Preferences, origin: Origin) -> Result<Value, &'static str> {
@@ -152,7 +185,7 @@ pub(super) fn preferences_view(preferences: &Preferences, origin: Origin) -> Res
     let apps = value
         .pointer_mut("/proxy/apps")
         .and_then(Value::as_array_mut)
-        .ok_or("workerUnavailable")?;
+        .ok_or_else(crate::journal::missing("workerUnavailable"))?;
     for app in apps {
         let Some(app) = app.as_object_mut() else {
             continue;

@@ -310,7 +310,7 @@ Every pillar lives inside the same calm window:
 
 ## Privacy &amp; architecture
 
-- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your devices. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
+- **No account, no telemetry, no backend:** settings, vault data, and logs stay on your devices. A report of a problem goes only when you send it, and its record holds fixed words and numbers, never your content. The only external request Lazy Worker initiates on its own is checking GitHub Releases for updates.
 - **Encrypted Meetings, no audio kept:** audio is encrypted with a key held only in memory and deleted once the meeting is processed; transcripts, summaries, notes, and voiceprints are sealed with **XChaCha20-Poly1305**, keyed in the macOS Keychain or the Ubuntu keyring, optionally behind Touch ID, a fingerprint or a password, and recoverable via a 24-word BIP39 phrase.
 - **Peer-to-peer SSH everywhere:** all inter-device features run over key-only SSH + `yamux` after a 6-digit SPAKE2 handshake. Every app server binds to `127.0.0.1` only.
 - **Strict permission boundaries:** Accessibility is requested only for Appear active and Hide while sharing; Screen Recording only for shared-slide capture or App Mirror; remote permissions are enforced locally on the target Mac.

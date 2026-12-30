@@ -6,7 +6,7 @@
 use crate::{
     activity, apps, caffeinate,
     capabilities::{Capability, Level},
-    devices, inbox,
+    devices, inbox, journal,
     lid::LidMode,
     meetings,
     preferences::{NotificationSettings, Preferences},
@@ -54,14 +54,32 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
     let route = Route::of_window(window.label(), |id| controls(app, id))?;
     let parsed: Request =
         serde_json::from_value(request.clone()).map_err(|_| "badRequest")?;
-    match plan(&route, &parsed) {
+    // Every window of the app may say that its own page failed.
+    if let Request::RecordPageFault { error, script, line, column } = parsed {
+        journal::page::note(app, window.label(), error, &script, line, column);
+        return Ok(Value::Null);
+    }
+    // Who runs it: this device, or one that the person controls from here.
+    let on = if matches!(route, Route::Device(_)) || matches!(parsed, Request::RemoteCall { .. }) { "device" } else { "here" };
+    let running = journal::Operation::of(&request).map(|operation| journal::begin(operation, on, parsed.is_read()));
+    let answer = answer(&window, &route, request, parsed).await;
+    if let Some(running) = running {
+        running.end(&answer);
+    }
+    answer
+}
+
+/// Runs a request of a window where its plan says.
+async fn answer(window: &WebviewWindow, route: &Route, request: Value, parsed: Request) -> Result<Value, &'static str> {
+    let app = window.app_handle();
+    match plan(route, &parsed) {
         // It needs the window that sent it, which only this call knows.
         Plan::Here if matches!(parsed, Request::WindowReady) => {
             // Queued on the main thread before the window shows, so the title bar is in place on its first frame.
             if window.label() != crate::launcher::LABEL
                 && !crate::whiteboard::host::is_whiteboard_label(window.label())
             {
-                crate::panel::send_window_buttons(&window, None);
+                crate::panel::send_window_buttons(window, None);
             }
             crate::reveal::ready(app, window.label());
             if window.label() == "main" {
@@ -74,7 +92,7 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             let handle = app.clone();
             tauri::async_runtime::spawn_blocking(move || whiteboard_ops::reassign(parsed, &handle, &label))
                 .await
-                .map_err(|_| "workerUnavailable")?
+                .map_err(crate::journal::because("workerUnavailable"))?
         }
         // The ⋯ menu of the floating panel and its window: each answer depends on the window that asks (`floating::menu`).
         Plan::Here | Plan::Preview if parsed.is_floating_menu() => floating_menu(app, window.label(), parsed).await,
@@ -90,7 +108,7 @@ pub async fn dispatch(window: WebviewWindow, request: Value) -> Result<Value, &'
             Request::HideMeetingWindow => meetings::floating::close_preview(app).map(|()| Value::Null),
             _ => Err("notPermitted"),
         },
-        Plan::Here if route == Route::Floating && origin::floating_meeting(&parsed).is_some_and(|id| !meetings::floating::shows(app, id)) => {
+        Plan::Here if *route == Route::Floating && origin::floating_meeting(&parsed).is_some_and(|id| !meetings::floating::shows(app, id)) => {
             Err("notPermitted")
         }
         Plan::Here => handle(app, Origin::Local, parsed).await,
@@ -163,7 +181,7 @@ async fn forward(app: &AppHandle, id: &str, request: Value, person: bool) -> Res
             .forward_within(&id, &request, wait)
     })
     .await
-    .map_err(|_| "workerUnavailable")?;
+    .map_err(crate::journal::because("workerUnavailable"))?;
 }
 
 /// Checks that the origin may send the request.
@@ -189,7 +207,7 @@ pub async fn handle(
     let controller = app.state::<Controller>();
     let preferences = controller
         .lock()
-        .map_err(|_| "workerUnavailable")?
+        .map_err(crate::journal::because("workerUnavailable"))?
         .activity
         .preferences();
     authorize(origin, &request, &preferences)?;
@@ -197,7 +215,7 @@ pub async fn handle(
 }
 
 fn json<T: Serialize>(value: T) -> Result<Value, &'static str> {
-    serde_json::to_value(value).map_err(|_| "workerUnavailable")
+    serde_json::to_value(value).map_err(crate::journal::because("workerUnavailable"))
 }
 
 /// Saves one change to the preferences. Server-owned fields stay as they are, because only the changed field is written.
@@ -206,7 +224,7 @@ fn update(
     controller: &Controller,
     change: impl FnOnce(&mut Preferences),
 ) -> Result<Value, &'static str> {
-    let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+    let mut tools = controller.lock().map_err(crate::journal::because("saveFailed"))?;
     let mut preferences = tools.activity.preferences();
     let sharing = |p: &Preferences| (p.hide_while_sharing, p.launcher_while_sharing, p.boards_while_sharing);
     let before = sharing(&preferences);
@@ -245,6 +263,10 @@ async fn run(
             | Request::AllowKeychain
             | Request::CopyText { .. }
             | Request::OpenLink { .. }
+            | Request::GetReportRecord
+            | Request::OpenReport { .. }
+            | Request::CopyReport { .. }
+            | Request::RecordPageFault { .. }
             | Request::GetFirstRun
             | Request::MaximizeAfterSetup
             | Request::GetLoginLaunch
@@ -612,7 +634,7 @@ async fn run(
             let handle = app.clone();
             tauri::async_runtime::spawn_blocking(move || whiteboard_ops::run(request, &handle))
                 .await
-                .map_err(|_| "workerUnavailable")?
+                .map_err(crate::journal::because("workerUnavailable"))?
         }
     }
 }

@@ -111,7 +111,7 @@ impl Binding {
             conflict,
             presets,
         })
-        .map_err(|_| "workerUnavailable")
+        .map_err(crate::journal::because("workerUnavailable"))
     }
 }
 

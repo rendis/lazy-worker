@@ -162,7 +162,7 @@ fn outcome(done: Done) -> &'static str {
 }
 
 fn json<T: Serialize>(value: T) -> Result<Value, &'static str> {
-    serde_json::to_value(value).map_err(|_| "workerUnavailable")
+    serde_json::to_value(value).map_err(crate::journal::because("workerUnavailable"))
 }
 
 impl Actions {

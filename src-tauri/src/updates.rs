@@ -394,7 +394,7 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
     let _ = check(&app).await;
     let state = app.state::<Mutex<Updates>>();
     let (mut update, back, download) = {
-        let mut state = state.lock().map_err(|_| "updateFailed")?;
+        let mut state = state.lock().map_err(crate::journal::because("updateFailed"))?;
         let update = state.available.as_ref().ok_or("updateChanged")?.clone();
         let download = state.claim(&update.version)?;
         (update, state.back, download)
@@ -420,7 +420,7 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
         let installed = match update.download(on_chunk, on_finish).await {
             // The installer ends the app at once there, so the Board saves first. Not saved, it shows why, and the update waits.
             Ok(_) if crate::platform::UPDATE_ENDS_APP && !crate::whiteboard::exit::saved(&app).await => {
-                state.lock().map_err(|_| "updateFailed")?.installing = false;
+                state.lock().map_err(crate::journal::because("updateFailed"))?.installing = false;
                 return Ok(());
             }
             // It can wait for a password or for another installation, so it never holds the other work of the app.
@@ -429,14 +429,14 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), &'static str> {
                 async_runtime::spawn_blocking(move || {
                     let new = crate::platform::NewVersion { package: &package, signature: &update.signature, back };
                     let own = app.state::<crate::platform::System>().install.install(new);
-                    own.unwrap_or_else(|| update.install(&package).map_err(|_| "updateFailed"))
+                    own.unwrap_or_else(|| update.install(&package).map_err(crate::journal::because("updateFailed")))
                 })
                 .await
                 .unwrap_or(Err("updateFailed"))
             }
             Err(_) => Err("updateFailed"),
         };
-        let mut state = state.lock().map_err(|_| "updateFailed")?;
+        let mut state = state.lock().map_err(crate::journal::because("updateFailed"))?;
         // Done either way: a board that cannot be saved holds the restart below, and the next request tries it again.
         state.installing = false;
         installed?;

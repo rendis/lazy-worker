@@ -85,7 +85,7 @@ fn hides(app: &AppHandle) -> bool {
 pub fn state(app: &AppHandle) -> Result<Value, &'static str> {
     let covered = panel_state(app).inner.lock().unwrap().covered;
     let controller = app.state::<Controller>();
-    let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
     let prompt = tools.meetings.recorder().prompt().ok_or(FAILED)?;
     let held = tools.meetings.recording().filter(|recording| recording.held && !covered).and_then(|recording| recording.title.or(recording.suggested_title));
     serde_json::to_value(Card { prompt, held }).map_err(|_| FAILED)

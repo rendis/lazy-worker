@@ -232,7 +232,7 @@ pub(crate) use platform::ensure_private_dir;
 
 /// Checks a regular file that we own and that group and others cannot touch.
 pub(crate) fn check_private_file(path: &Path) -> Result<(), &'static str> {
-    let meta = fs::symlink_metadata(path).map_err(|_| "remoteIo")?;
+    let meta = fs::symlink_metadata(path).map_err(crate::journal::because_io("remoteIo"))?;
     if !meta.is_file() || platform::check_private(path).is_err() {
         return Err("remoteFileUnsafe");
     }
@@ -246,7 +246,7 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf, &'static str> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or("remoteIo")?;
+        .ok_or_else(crate::journal::missing("remoteIo"))?;
     let temp = path.with_file_name(format!(
         ".{name}.tmp-{}-{}",
         std::process::id(),

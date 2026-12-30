@@ -8,7 +8,7 @@ pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, contr
     use crate::providers;
     use crate::remote::service::Service;
     let (preferences, providers) = {
-        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
         (tools.activity.preferences(), tools.providers.clone())
     };
     let find = |id: &str| {
@@ -22,7 +22,7 @@ pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, contr
     let blocking = |work: Box<dyn FnOnce() -> Result<Value, &'static str> + Send>| async move {
         tauri::async_runtime::spawn_blocking(work)
             .await
-            .map_err(|_| "workerUnavailable")?
+            .map_err(crate::journal::because("workerUnavailable"))?
     };
     match request {
         Request::GetProviderTemplates => json(providers::TEMPLATES),
@@ -55,7 +55,7 @@ pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, contr
         }
         Request::SaveProviderServer { server } => {
             let (saved, list) = {
-                let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+                let mut tools = controller.lock().map_err(crate::journal::because("saveFailed"))?;
                 let mut preferences = tools.activity.preferences();
                 let proxy_port = preferences.proxy.port;
                 let saved = providers::save(&mut preferences.providers, server, proxy_port)?;
@@ -69,7 +69,7 @@ pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, contr
         }
         Request::DeleteProviderServer { id } => {
             {
-                let mut tools = controller.lock().map_err(|_| "saveFailed")?;
+                let mut tools = controller.lock().map_err(crate::journal::because("saveFailed"))?;
                 let mut preferences = tools.activity.preferences();
                 let before = preferences.providers.len();
                 preferences.providers.retain(|server| server.id != id);
@@ -163,7 +163,7 @@ pub(super) async fn run(request: Request, origin: Origin, app: &AppHandle, contr
                 let service = app.state::<Service>();
                 servers.retain(|server| !service.keeps_provider_back(peer, &server.id));
             }
-            let pass_through = controller.lock().map_err(|_| "workerUnavailable")?.proxy.status().mode != "off";
+            let pass_through = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.proxy.status().mode != "off";
             blocking(Box::new(move || {
                 let remote_power = preferences.proxy.remote_power;
             json(SharedProviders { servers: providers.shared(&servers, control), pass_through, control, use_pass_through: Some(use_pass_through), remote_power })

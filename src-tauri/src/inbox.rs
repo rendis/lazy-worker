@@ -297,7 +297,7 @@ impl Inbox {
     /// The temporary file is new each time, so a file of an older version never lends it its mode.
     fn write(path: &Path, store: &Store) -> Result<(), &'static str> {
         use std::io::Write;
-        let data = serde_json::to_vec_pretty(store).map_err(|_| "saveFailed")?;
+        let data = serde_json::to_vec_pretty(store).map_err(crate::journal::because("saveFailed"))?;
         let temporary = path.with_extension("tmp");
         let _ = fs::remove_file(&temporary);
         let written = crate::platform::open_private(&temporary, true)
@@ -306,12 +306,12 @@ impl Inbox {
             let _ = fs::remove_file(&temporary);
             return Err("saveFailed");
         }
-        fs::rename(temporary, path).map_err(|_| "saveFailed")
+        fs::rename(temporary, path).map_err(crate::journal::because_io("saveFailed"))
     }
 
     /// Writes the changed list, then keeps it. Entries past their age go with any change.
     fn change(&self, now: u64, edit: impl FnOnce(&mut Store) -> bool) -> Result<bool, &'static str> {
-        let mut store = self.store.lock().map_err(|_| "saveFailed")?;
+        let mut store = self.store.lock().map_err(crate::journal::because("saveFailed"))?;
         let mut next = store.clone();
         let before = next.entries.len();
         next.entries.retain(|entry| !entry.is_over(now));

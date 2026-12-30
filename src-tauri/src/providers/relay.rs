@@ -284,7 +284,7 @@ pub(crate) mod tests {
         fn open(&self, device: &str, target: StreamTarget) -> Result<DeviceStream, &'static str> {
             assert_eq!((device, target), ("0123456789abcdef0123456789abcdef", StreamTarget::Provider("p-remote")));
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (ours, mut theirs) = LocalStream::pair().map_err(|_| "sshFailed")?;
+            let (ours, mut theirs) = LocalStream::pair().map_err(crate::journal::because_io("sshFailed"))?;
             let (answer, received) = (self.answer.clone(), self.received.clone());
             thread::spawn(move || {
                 // The relay writes the head and body separately. Closing after the head can

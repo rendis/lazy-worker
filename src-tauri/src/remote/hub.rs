@@ -703,6 +703,7 @@ fn refusal(line: &[u8]) -> &'static str {
 fn failed(inner: &Inner, device: &str, service: &Service, attempt: u64, code: &'static str) {
     // Counted per minute, so a link that cannot open says why instead of staying unseen.
     inner.services.record(device, "hubChannelFailed", code, service);
+    crate::journal::event_paced("link", &[("is", "hubRefused".into()), ("code", code.into())], &[]);
     inner.with_try(device, service, attempt, |entry| {
         if let Some(state) = entry.links.get_mut(service) {
             state.take();

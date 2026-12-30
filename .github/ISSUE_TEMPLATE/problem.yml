@@ -1,0 +1,22 @@
+# Lazy Worker fills `text` and `record` through the link (src-tauri/src/journal/report.rs), so keep these ids.
+name: Problem
+description: Something failed or did not do what you expected
+title: "[Problem] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Take out names, addresses, keys and anything from a real meeting.
+  - type: textarea
+    id: text
+    attributes:
+      label: What happened?
+      description: What you were doing, what you expected and what you saw. Any language is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: record
+    attributes:
+      label: Internal record
+      description: In the app, Settings › About › Report a problem or an idea fills it in. It is optional.
+      render: text

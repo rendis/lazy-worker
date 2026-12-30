@@ -46,3 +46,29 @@ pub fn rename_new(from: &CStr, to: &CStr) -> io::Result<()> {
 pub fn flush_drive(_: RawFd) -> bool {
     false
 }
+
+/// Whether an address is in the part of a loaded program or library that never changes: a segment without `PF_W`.
+pub fn is_fixed(address: usize) -> bool {
+    /// Leaves the address at 0 when a segment that nothing writes holds it, and stops there.
+    unsafe extern "C" fn look(info: *mut libc::dl_phdr_info, _: libc::size_t, data: *mut libc::c_void) -> libc::c_int {
+        // SAFETY: the loader gives a valid `info` for this call, with `dlpi_phnum` headers, and `data` is the address below.
+        let (info, address) = unsafe { (&*info, &mut *data.cast::<usize>()) };
+        if info.dlpi_phdr.is_null() {
+            return 0;
+        }
+        // SAFETY: as above.
+        let segments = unsafe { std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum.into()) };
+        let holds = segments.iter().any(|segment| {
+            let start = (info.dlpi_addr as usize).wrapping_add(segment.p_vaddr as usize);
+            segment.p_type == libc::PT_LOAD && segment.p_flags & libc::PF_W == 0 && address.checked_sub(start).is_some_and(|from| from < segment.p_memsz as usize)
+        });
+        if holds {
+            *address = 0;
+        }
+        holds.into()
+    }
+    let mut left = address;
+    // SAFETY: `look` keeps nothing after the call, and `left` lives through it.
+    unsafe { libc::dl_iterate_phdr(Some(look), (&raw mut left).cast()) };
+    address != 0 && left == 0
+}

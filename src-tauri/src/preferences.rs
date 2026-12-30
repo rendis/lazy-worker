@@ -577,41 +577,41 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     }
 
     remember_language(preferences.language);
-    let mut saved = serde_json::to_value(preferences).map_err(|_| "saveFailed")?;
-    let engine = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("transcriptionEngine")).ok_or("saveFailed")?;
+    let mut saved = serde_json::to_value(preferences).map_err(crate::journal::because("saveFailed"))?;
+    let engine = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("transcriptionEngine")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingTranscriptionEngine"] = engine;
-    let limit = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("planLimit")).ok_or("saveFailed")?;
+    let limit = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("planLimit")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingPlanLimit"] = limit;
-    let owner = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownerName")).ok_or("saveFailed")?;
+    let owner = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownerName")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingOwnerName"] = owner;
-    let live_format = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("liveFormat")).ok_or("saveFailed")?;
+    let live_format = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("liveFormat")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingLiveFormat"] = live_format;
-    let format_enabled = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("formatEnabled")).ok_or("saveFailed")?;
+    let format_enabled = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("formatEnabled")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingFormatEnabled"] = format_enabled;
-    let summaries_enabled = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("summariesEnabled")).ok_or("saveFailed")?;
+    let summaries_enabled = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("summariesEnabled")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingSummariesEnabled"] = summaries_enabled;
-    let auto_organize = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("autoOrganize")).ok_or("saveFailed")?;
+    let auto_organize = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("autoOrganize")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingAutoOrganize"] = auto_organize;
-    let own_start = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownServerStart")).ok_or("saveFailed")?;
+    let own_start = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("ownServerStart")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingOwnServerStart"] = own_start;
-    let zdr = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("openrouterZdr")).ok_or("saveFailed")?;
+    let zdr = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("openrouterZdr")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingOpenRouterZdr"] = zdr;
-    let criteria = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("organizeCriteria")).ok_or("saveFailed")?;
+    let criteria = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("organizeCriteria")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingOrganizeCriteria"] = criteria;
     let mut following = Vec::new();
     for role in crate::meetings::settings::Role::ALL {
-        let engine = saved["meetings"][role.job()]["engine"].as_object_mut().ok_or("saveFailed")?;
+        let engine = saved["meetings"][role.job()]["engine"].as_object_mut().ok_or_else(crate::journal::missing("saveFailed"))?;
         if engine.remove("suggested").is_some() {
             following.push(role.job());
         }
     }
     saved["meetingSuggested"] = serde_json::json!(following);
-    let slides = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("slides")).ok_or("saveFailed")?;
+    let slides = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("slides")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingSlides"] = slides;
     // Older builds only read Direct and Device inside `meetings.output`: hoist Hub outputs to root and leave a fail-closed
     // Device placeholder in `meetings.output` so a downgrade preserves every other setting and never leaks direct traffic.
     if let crate::meetings::settings::Output::Hub { hub, .. } = &preferences.meetings.output {
-        let output = saved["meetings"].as_object_mut().and_then(|fields| fields.insert("output".into(), serde_json::json!({ "kind": "device", "device": hub }))).ok_or("saveFailed")?;
+        let output = saved["meetings"].as_object_mut().and_then(|fields| fields.insert("output".into(), serde_json::json!({ "kind": "device", "device": hub }))).ok_or_else(crate::journal::missing("saveFailed"))?;
         saved["meetingOutput"] = output;
     }
     let mut enforce_apps: Vec<String> = Vec::new();
@@ -629,20 +629,20 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
     if !enforce_apps.is_empty() {
         saved["proxyEnforceApps"] = serde_json::json!(enforce_apps);
     }
-    let data = serde_json::to_vec_pretty(&saved).map_err(|_| "saveFailed")?;
+    let data = serde_json::to_vec_pretty(&saved).map_err(crate::journal::because("saveFailed"))?;
     // Before the preferences: if they fail after it, the lock stays on instead of going off again.
     let settled = path.with_file_name(LOCK_SETTLED);
     if preferences.meetings_lock_settled && !settled.exists() {
-        platform::open_private(&settled, false).map_err(|_| "saveFailed")?;
+        platform::open_private(&settled, false).map_err(crate::journal::because_io("saveFailed"))?;
     }
     let temporary = path.with_extension("tmp");
     {
         use std::io::Write;
         let _ = fs::remove_file(&temporary);
-        let mut file = platform::open_private(&temporary, true).map_err(|_| "saveFailed")?;
-        file.write_all(&data).map_err(|_| "saveFailed")?;
+        let mut file = platform::open_private(&temporary, true).map_err(crate::journal::because_io("saveFailed"))?;
+        file.write_all(&data).map_err(crate::journal::because_io("saveFailed"))?;
     }
-    fs::rename(temporary, path).map_err(|_| "saveFailed")
+    fs::rename(temporary, path).map_err(crate::journal::because_io("saveFailed"))
 }
 
 #[cfg(test)]

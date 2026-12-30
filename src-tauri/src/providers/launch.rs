@@ -250,12 +250,12 @@ pub struct Handoff {
 
 impl Handoff {
     pub fn create(directory: &Path, launch: &str) -> Result<Self, &'static str> {
-        crate::remote::ensure_private_dir(directory).map_err(|_| "providerLaunchFailed")?;
+        crate::remote::ensure_private_dir(directory).map_err(crate::journal::because("providerLaunchFailed"))?;
         let path = directory.join(format!("{launch}.sock"));
         let _ = std::fs::remove_file(&path);
-        let listener = LocalListener::bind(&path).map_err(|_| "providerLaunchFailed")?;
-        crate::platform::make_private(&path).map_err(|_| "providerLaunchFailed")?;
-        listener.set_nonblocking(true).map_err(|_| "providerLaunchFailed")?;
+        let listener = LocalListener::bind(&path).map_err(crate::journal::because_io("providerLaunchFailed"))?;
+        crate::platform::make_private(&path).map_err(crate::journal::because_io("providerLaunchFailed"))?;
+        listener.set_nonblocking(true).map_err(crate::journal::because_io("providerLaunchFailed"))?;
         Ok(Self { path, listener })
     }
 
@@ -294,11 +294,11 @@ impl Drop for Handoff {
 }
 
 fn send(mut stream: LocalStream, plan: &Plan) -> Result<(), &'static str> {
-    stream.set_nonblocking(false).map_err(|_| "providerLaunchFailed")?;
-    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| "providerLaunchFailed")?;
-    let mut line = serde_json::to_vec(plan).map_err(|_| "providerLaunchFailed")?;
+    stream.set_nonblocking(false).map_err(crate::journal::because_io("providerLaunchFailed"))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(crate::journal::because_io("providerLaunchFailed"))?;
+    let mut line = serde_json::to_vec(plan).map_err(crate::journal::because("providerLaunchFailed"))?;
     line.push(b'\n');
-    stream.write_all(&line).map_err(|_| "providerLaunchFailed")
+    stream.write_all(&line).map_err(crate::journal::because_io("providerLaunchFailed"))
 }
 
 /// The process id of the peer, when it is this user and this program.
@@ -315,15 +315,15 @@ fn trusted_peer(processes: &dyn Processes, stream: &LocalStream) -> Option<i32> 
 
 /// The starting program's side: takes the plan from the socket.
 pub fn receive(socket: &Path) -> Result<Plan, &'static str> {
-    read_plan(Duplex::new(LocalStream::connect(socket).map_err(|_| "providerLaunchFailed")?))
+    read_plan(Duplex::new(LocalStream::connect(socket).map_err(crate::journal::because_io("providerLaunchFailed"))?))
 }
 
 fn read_plan(stream: Duplex) -> Result<Plan, &'static str> {
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|_| "providerLaunchFailed")?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(crate::journal::because_io("providerLaunchFailed"))?;
     let mut line = Vec::new();
     let mut reader = BufReader::new(stream).take(MAX_PLAN as u64);
-    reader.read_until(b'\n', &mut line).map_err(|_| "providerLaunchFailed")?;
-    serde_json::from_slice(&line).map_err(|_| "providerLaunchFailed")
+    reader.read_until(b'\n', &mut line).map_err(crate::journal::because_io("providerLaunchFailed"))?;
+    serde_json::from_slice(&line).map_err(crate::journal::because("providerLaunchFailed"))
 }
 
 use std::io::Read as _;

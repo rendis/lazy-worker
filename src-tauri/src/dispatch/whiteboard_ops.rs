@@ -7,7 +7,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
 fn store(app: &AppHandle) -> Result<std::sync::Arc<whiteboard::storage::BoardStore>, &'static str> {
-    whiteboard::host::store(app).ok_or("workerUnavailable")
+    whiteboard::host::store(app).ok_or_else(crate::journal::missing("workerUnavailable"))
 }
 
 fn map_err(err: StorageError) -> &'static str {

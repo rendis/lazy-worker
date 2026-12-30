@@ -29,6 +29,21 @@ function previewNotificationsChanged(): void {
   for (const listener of notificationListeners) listener();
 }
 
+/** An invented record, in the shape of `src-tauri/src/journal/report.rs`. */
+export async function getReportRecord(): Promise<string> {
+  return [
+    "Lazy Worker 1.0.0 on macos 26 aarch64", "Times count back from this report.", "",
+    "-2:14:08 start version=1.0.0", "-2:13:51 state tool=caffeinate was=off is=manual", "-0:41:20 do op=launchProxyApp on=here id=12",
+    "-0:41:18 fault code=proxyLaunchFailed at=proxy/launch.rs line=214 error=notFound os=2",
+    "-0:41:18 fail op=launchProxyApp id=12 code=proxyLaunchFailed ms=1840", "-0:03:02 do op=setTheme on=here id=13", "-0:03:02 ok op=setTheme id=13 ms=6", "",
+  ].join("\n");
+}
+
+/** A browser preview opens nothing. With the record, it answers as a long report does. */
+export async function openReport(record: boolean): Promise<boolean> {
+  return record;
+}
+
 export async function getNotificationPermission(): Promise<NotificationPermission> {
   return previewQuery.has("notify-denied") ? "denied" : previewQuery.has("notify-ask") ? "notDetermined" : "authorized";
 }

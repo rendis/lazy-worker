@@ -1,4 +1,5 @@
 import { aiBridge } from "./native/ai";
+import { followFaults } from "./native/faults";
 import { devicesBridge } from "./native/devices";
 import { filesBridge } from "./native/files";
 import { mailboxBridge } from "./native/mailbox";
@@ -27,6 +28,8 @@ export type {
   WhiteboardSurface,
   WhiteboardWorkspaceState,
 } from "./native/whiteboard";
+
+followFaults();
 
 export const desktop = {
   ...systemBridge,

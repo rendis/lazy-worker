@@ -124,3 +124,8 @@ pub fn core_dump_limit() -> (u64, u64) {
     unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) };
     (limit.rlim_cur, limit.rlim_max)
 }
+
+/// Whether a text is part of a program or library that is loaded, in memory that nothing writes as it runs.
+pub fn in_program(text: &str) -> bool {
+    posix::is_fixed(text.as_ptr() as usize)
+}

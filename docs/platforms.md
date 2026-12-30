@@ -16,6 +16,7 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Quick launcher from any app | ✅ | ✅ | ✅ |
 | Notices of the system | ✅ | ✅ | ✅ |
 | Updates by itself | ✅ | ✅ | ✅ |
+| Report a problem or an idea<br><sub>After a crash, the record says what the app was doing. Only on Mac does it also say where in the app it failed.</sub> | ✅ | 🟡 | 🟡 |
 | Glass window<br><sub>The Ubuntu desktop gives apps no glass.</sub> | ✅ | ⏳<br><sub>Low effort</sub> | — |
 | Stay out of a shared screen<br><sub>On Windows your drawings and boards show. On Ubuntu the Quick launcher and the drawing bar show.</sub> | ✅ | 🟡 | 🟡 |
 

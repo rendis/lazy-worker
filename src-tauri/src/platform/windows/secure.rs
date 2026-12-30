@@ -23,7 +23,7 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS, SYNCHRONIZE},
     System::{
-        Memory::VirtualLock,
+        Memory::{VirtualLock, VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_IMAGE, PAGE_EXECUTE_READ, PAGE_READONLY},
         Threading::{GetCurrentProcess, GetProcessWorkingSetSize, SetProcessWorkingSetSize},
     },
 };
@@ -275,6 +275,14 @@ pub fn disable_core_dumps() -> Result<(), Code> {
 #[cfg(test)]
 pub fn core_dump_limit() -> (u64, u64) {
     (u64::MAX, u64::MAX)
+}
+
+/// Whether a text is part of a program or library that is loaded, in memory that nothing writes as it runs.
+pub fn in_program(text: &str) -> bool {
+    let mut found = MEMORY_BASIC_INFORMATION::default();
+    // SAFETY: the address is only looked up, never read, and the size is the one of `found`.
+    let size = unsafe { VirtualQuery(text.as_ptr().cast(), &mut found, size_of::<MEMORY_BASIC_INFORMATION>()) };
+    size != 0 && found.Type == MEM_IMAGE && matches!(found.Protect, PAGE_READONLY | PAGE_EXECUTE_READ)
 }
 
 #[cfg(test)]

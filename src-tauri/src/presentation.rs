@@ -138,8 +138,8 @@ pub fn stop_hiding(app: &AppHandle) -> Result<(), &'static str> {
         }
         let _ = tx.send(());
     })
-    .map_err(|_| "workerUnavailable")?;
-    rx.recv_timeout(MAIN_THREAD_WAIT).map_err(|_| "workerUnavailable")?;
+    .map_err(crate::journal::because("workerUnavailable"))?;
+    rx.recv_timeout(MAIN_THREAD_WAIT).map_err(crate::journal::because("workerUnavailable"))?;
     let _ = app.emit_to("main", "stopped-hiding", ());
     Ok(())
 }

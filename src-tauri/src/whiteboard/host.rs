@@ -182,7 +182,7 @@ impl PendingMove {
         if serial != self.serial || &self.transfer != transfer || label != overlay_label(expected) || self.sent == marks.is_some() {
             return Err("notPermitted");
         }
-        self.reply.try_send(marks).map_err(|_| "workerUnavailable")?;
+        self.reply.try_send(marks).map_err(crate::journal::because("workerUnavailable"))?;
         self.sent = true;
         Ok(())
     }
@@ -336,10 +336,10 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: &Shortcut) -> Result<(), platfo
     let shortcut = shortcut.normalized()?;
     let handle = app.clone();
     run_on_main_sync(app, move || {
-        let host = state(&handle).ok_or("workerUnavailable")?;
+        let host = state(&handle).ok_or_else(crate::journal::missing("workerUnavailable"))?;
         let system = handle.state::<platform::System>();
         let trigger = handle.clone();
-        host.inner.lock().map_err(|_| "workerUnavailable")?.binding.apply(
+        host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?.binding.apply(
             system.global_shortcut.as_ref(), platform::Purpose::Boards, shortcut, move || {
                 let _ = trigger.emit_to("main", "whiteboard-hotkey-fired", ());
                 let _ = trigger_global_shortcut(&trigger);
@@ -355,9 +355,9 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: &Shortcut) -> Result<(), platfo
 pub fn shortcut_status(app: &AppHandle, shortcut: Shortcut, reserved: Shortcut) -> Result<serde_json::Value, platform::Code> {
     let handle = app.clone();
     run_on_main_sync(app, move || {
-        let host = state(&handle).ok_or("workerUnavailable")?;
+        let host = state(&handle).ok_or_else(crate::journal::missing("workerUnavailable"))?;
         let system = handle.state::<platform::System>();
-        let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let presets = [
             default_shortcut(),
             Shortcut { key: "w".into(), ..default_shortcut() },
@@ -365,7 +365,7 @@ pub fn shortcut_status(app: &AppHandle, shortcut: Shortcut, reserved: Shortcut) 
             Shortcut { key: "b".into(), ..default_shortcut() },
         ];
         inner.binding.status(system.global_shortcut.as_ref(), &shortcut, &reserved, presets)
-    }).ok_or("workerUnavailable")?
+    }).ok_or_else(crate::journal::missing("workerUnavailable"))?
 }
 
 /// Returns the transparently encrypted Boards library store.
@@ -471,8 +471,8 @@ pub fn cover(app: &AppHandle, exposed: bool, hidden: bool) {
 
 /// Returns the current host snapshot for any authorized Whiteboard or main panel window.
 pub fn snapshot(app: &AppHandle) -> Result<Snapshot, &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
-    let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
+    let inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
     let plan = inner.workspace.plan(false, None);
     let controls = controls_layout(&inner, &plan);
     Ok(Snapshot {
@@ -521,6 +521,7 @@ pub fn clear_active_board_if(app: &AppHandle, deleted_id: &str) {
 /// every click. The marks lived only in that page, so they are gone. Runs on the main thread.
 pub fn page_crashed(webview: &tauri::Webview) {
     let (app, label) = (webview.app_handle(), webview.label());
+    crate::journal::event("engine", &[("window", crate::journal::page::window(label).into())]);
     if let Some(id) = overlay_display_id(label) {
         let _ = mutate_and_apply(app, |ws| ws.on_overlay_lost(&DisplayId::new(id)));
     } else if label == LABEL_BOARD {
@@ -560,9 +561,9 @@ fn require_uncovered(app: &AppHandle) -> Result<(), &'static str> {
 pub fn start_screen(app: &AppHandle) -> Result<Snapshot, &'static str> {
     require_uncovered(app)?;
     let (displays, pointer) = query_displays_and_pointer_sync(app);
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let plan = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let _ = inner.workspace.on_displays_changed(displays);
         inner.workspace.start_screen(pointer)
     };
@@ -579,9 +580,9 @@ pub fn open_board(app: &AppHandle, floating: bool, board_id: Option<String>) -> 
     }
     require_uncovered(app)?;
     let (displays, pointer) = query_displays_and_pointer_sync(app);
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let plan = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if let Some(id) = board_id {
             inner.active_board_id = Some(id);
         }
@@ -599,9 +600,9 @@ pub fn request_screen_capture(app: &AppHandle, scope: &str) -> Result<(), &'stat
     if !matches!(scope, "whole" | "current" | "select") {
         return Err("badRequest");
     }
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let active_display = {
-        let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if inner.workspace.state() != WorkspaceState::Active {
             return Err("whiteboardNotActive");
         }
@@ -615,10 +616,10 @@ pub fn request_screen_capture(app: &AppHandle, scope: &str) -> Result<(), &'stat
 /// Routes a Screen toolbar command between the unified bar and the active overlay.
 pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'static str> {
     if let Some((command @ ("captureStart" | "captureEnd"), id)) = action.split_once(':') {
-        let host = state(app).ok_or("workerUnavailable")?;
+        let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
         let start = command == "captureStart";
         let plan = {
-            let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+            let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
             if start && host.covered.load(Ordering::SeqCst) {
                 return Err("whiteboardNotActive");
             }
@@ -677,9 +678,9 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
     {
         return Err("badRequest");
     }
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let active_display = {
-        let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if inner.workspace.state() != WorkspaceState::Active {
             return Err("whiteboardNotActive");
         }
@@ -698,9 +699,9 @@ pub fn request_screen_action(app: &AppHandle, action: &str) -> Result<(), &'stat
 /// Clears the marks of the active display at once. The page that holds them does it as one step of its history, and the
 /// bar offers to undo it, so nothing is asked first.
 fn clear_screen(app: &AppHandle) -> Result<(), &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let display = {
-        let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if inner.workspace.state() != WorkspaceState::Active || !inner.workspace.active_display_has_marks() {
             return Ok(());
         }
@@ -721,9 +722,9 @@ pub fn set_overlay_ui_state(
     active_tool: Option<String>,
     last_ink: Option<String>,
 ) -> Result<(), &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let changed = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let next = OverlayUiState {
             can_undo,
             can_redo,
@@ -748,11 +749,11 @@ pub fn set_overlay_ui_state(
 
 /// Broadcasts whether the user is currently holding `Control` to display keycap shortcut badges across bars.
 pub fn set_ctrl_hints(app: &AppHandle, active: bool) -> Result<(), &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let labels: Vec<String> = host
         .inner
         .lock()
-        .map_err(|_| "workerUnavailable")?
+        .map_err(crate::journal::because("workerUnavailable"))?
         .overlay_labels
         .iter()
         .cloned()
@@ -804,9 +805,9 @@ pub fn resize_controls(
     }
     let w = width.clamp(CONTROLS_MIN_WIDTH, CONTROLS_MAX_WIDTH).round();
     let h = height.clamp(CONTROLS_HEIGHT, CONTROLS_MAX_HEIGHT).round();
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let plan = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let plan = inner.workspace.plan(false, None);
         if let Some(direction) = direction {
             if !plan.controls.visible || nudge_controls(&mut inner, &plan, direction).is_none() {
@@ -829,9 +830,9 @@ pub fn resize_controls(
 /// Switches between Screen and Board without discarding either surface.
 pub fn switch_surface(app: &AppHandle, surface: Surface) -> Result<Snapshot, &'static str> {
     let pointer = query_pointer_sync(app);
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let plan = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         inner.workspace.switch_surface(surface, pointer)
     };
     apply_plan(app, plan);
@@ -871,9 +872,9 @@ pub fn set_scope_full(app: &AppHandle) -> Result<Snapshot, &'static str> {
 }
 
 pub fn set_stroke_active(app: &AppHandle, owner: Option<StrokeOwner>) -> Result<Snapshot, &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let transfer = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         if let Some(owner) = owner {
             inner.workspace.begin_stroke(owner);
             None
@@ -890,9 +891,9 @@ pub fn set_stroke_active(app: &AppHandle, owner: Option<StrokeOwner>) -> Result<
 }
 
 pub fn set_display_marks(app: &AppHandle, display_id: String, has_marks: bool) -> Result<Snapshot, &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let changed = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let marks = |ws: &Workspace| (ws.any_screen_marks(), ws.active_display_has_marks());
         let previous = marks(&inner.workspace);
         inner.workspace.set_display_has_marks(&DisplayId::new(display_id), has_marks);
@@ -950,9 +951,9 @@ pub fn finish_all(app: &AppHandle) -> Result<Snapshot, &'static str> {
 fn finish_session(app: &AppHandle, finish: fn(&mut Workspace) -> HostPlan) -> Result<Snapshot, &'static str> {
     let handle = app.clone();
     run_on_main_sync(app, move || {
-        let host = state(&handle).ok_or("workerUnavailable")?;
+        let host = state(&handle).ok_or_else(crate::journal::missing("workerUnavailable"))?;
         let (plan, labels) = {
-            let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+            let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
             inner.pending_move = None;
             inner.overlay_ui = OverlayUiState::default();
             (finish(&mut inner.workspace), std::mem::take(&mut inner.overlay_labels))
@@ -967,7 +968,7 @@ fn finish_session(app: &AppHandle, finish: fn(&mut Workspace) -> HostPlan) -> Re
             return Err("workerUnavailable");
         }
         snapshot(&handle)
-    }).ok_or("workerUnavailable")?
+    }).ok_or_else(crate::journal::missing("workerUnavailable"))?
 }
 
 fn destroy_overlay(app: &AppHandle, label: &str) -> Result<(), &'static str> {
@@ -997,11 +998,11 @@ pub fn reassign_disconnected_display(
     serial: Option<u64>,
     marks: Option<String>,
 ) -> Result<(), &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let (from, to) = (DisplayId::new(from), DisplayId::new(to));
     let (tx, rx) = mpsc::sync_channel(1);
     let (serial, transfer) = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let transfer = inner.workspace.prepare_reassignment(&from, &to).ok_or("badRequest")?;
         if let Some(serial) = serial {
             let pending = inner.pending_move.as_mut().ok_or("badRequest")?;
@@ -1018,17 +1019,17 @@ pub fn reassign_disconnected_display(
     let exchange = |display: &DisplayId, marks: Option<String>| {
         app.emit_to(overlay_label(display), "whiteboard-move", serde_json::json!({
             "transfer": serial, "move": transfer, "marks": marks,
-        })).map_err(|_| "workerUnavailable")?;
-        rx.recv_timeout(Duration::from_secs(8)).map_err(|_| "workerUnavailable")
+        })).map_err(crate::journal::because("workerUnavailable"))?;
+        rx.recv_timeout(Duration::from_secs(8)).map_err(crate::journal::because("workerUnavailable"))
     };
     let delivered = exchange(&from, None)
         .and_then(|marks| exchange(&to, Some(marks.ok_or("badRequest")?)));
     let handle = app.clone();
     run_on_main_sync(app, move || {
-        let host = state(&handle).ok_or("workerUnavailable")?;
+        let host = state(&handle).ok_or_else(crate::journal::missing("workerUnavailable"))?;
         let label = overlay_label(&from);
         let plan = {
-            let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+            let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
             if inner.pending_move.as_ref().map(|p| p.serial) != Some(serial) {
                 return Err("badRequest");
             }
@@ -1043,15 +1044,15 @@ pub fn reassign_disconnected_display(
         let result = destroy_overlay(&handle, &label);
         apply_plan_on_main(&handle, plan);
         result
-    }).ok_or("workerUnavailable")?
+    }).ok_or_else(crate::journal::missing("workerUnavailable"))?
 }
 
 pub fn trigger_global_shortcut(app: &AppHandle) -> Result<Snapshot, &'static str> {
     require_uncovered(app)?;
     let (displays, pointer) = query_displays_and_pointer_sync(app);
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let plan = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let _ = inner.workspace.on_displays_changed(displays);
         inner.workspace.on_global_shortcut(pointer)
     };
@@ -1064,9 +1065,9 @@ pub fn trigger_global_shortcut(app: &AppHandle) -> Result<Snapshot, &'static str
 /// Clips strictly to the active display's frame so neighboring monitor pixels never enter the PNG.
 pub fn capture_screen_rect(app: &AppHandle, local_rect: Option<Rect>) -> Result<(Vec<u8>, Rect), &'static str> {
     screen_allowed(app)?;
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let (active_display, target_local, target_global, saved_plan) = {
-        let inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         let active_id = inner.workspace.active_display().cloned().ok_or("whiteboardNotActive")?;
         let display = inner
             .workspace
@@ -1221,9 +1222,9 @@ fn mutate_and_apply(
     app: &AppHandle,
     change: impl FnOnce(&mut Workspace) -> HostPlan,
 ) -> Result<Snapshot, &'static str> {
-    let host = state(app).ok_or("workerUnavailable")?;
+    let host = state(app).ok_or_else(crate::journal::missing("workerUnavailable"))?;
     let plan = {
-        let mut inner = host.inner.lock().map_err(|_| "workerUnavailable")?;
+        let mut inner = host.inner.lock().map_err(crate::journal::because("workerUnavailable"))?;
         change(&mut inner.workspace)
     };
     apply_plan(app, plan);

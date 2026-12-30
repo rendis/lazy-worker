@@ -10,7 +10,7 @@ pub fn label(id: &str) -> String {
 }
 
 /// The name as one query value: every byte that is not a letter or a digit becomes `%XX`.
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     text.bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() {

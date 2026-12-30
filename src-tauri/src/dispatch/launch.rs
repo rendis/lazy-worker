@@ -48,18 +48,18 @@ pub(super) async fn route_line(
     mode: Mode,
 ) -> Result<RouteLine, &'static str> {
     let settings = &preferences.proxy;
-    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
     let line = match client_app.route.clone() {
         proxy::Route::Plan => {
             let command = proxy::plan_command(settings, id)?;
             RouteLine { shown: command, secret: None, session: None, keyed: false }
         }
         route @ (proxy::Route::DevicePlan { .. } | proxy::Route::HubPassThrough { .. }) => {
-            let through = Through::of(&route).ok_or("proxyLaunchFailed")?;
-            pass_through_route(app, controller, settings, id, through, mode, None).await?.ok_or("proxyLaunchFailed")?
+            let through = Through::of(&route).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
+            pass_through_route(app, controller, settings, id, through, mode, None).await?.ok_or_else(crate::journal::missing("proxyLaunchFailed"))?
         }
         proxy::Route::Provider { .. } | proxy::Route::DeviceProvider { .. } | proxy::Route::HubProvider { .. } => {
-            provider_route(app, preferences, providers, id, None, mode).await?.ok_or("proxyLaunchFailed")?.into()
+            provider_route(app, preferences, providers, id, None, mode).await?.ok_or_else(crate::journal::missing("proxyLaunchFailed"))?.into()
         }
     };
     Ok(line)
@@ -77,9 +77,9 @@ pub(super) async fn provider_route(
     use crate::providers::{launch::Client, Scope};
     use crate::remote::service::Service;
     let blocking = |work: Box<dyn FnOnce() -> Result<Option<crate::providers::Line>, &'static str> + Send>| async move {
-        tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "workerUnavailable")?
+        tauri::async_runtime::spawn_blocking(work).await.map_err(crate::journal::because("workerUnavailable"))?
     };
-    let client_app = preferences.proxy.apps.iter().find(|app| app.id == id).ok_or("proxyLaunchFailed")?;
+    let client_app = preferences.proxy.apps.iter().find(|app| app.id == id).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
     let id = id.to_owned();
     let client = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
         // The desktop apps may not read a per-process environment, so a provider needs a command-line tool.
@@ -169,7 +169,7 @@ enum PassThroughForm {
 /// The form and the name of the client `id` for a launch through a Pass-through over SSH.
 fn pass_through_form(settings: &proxy::ProxySettings, id: &str) -> Result<(PassThroughForm, String), &'static str> {
     use crate::providers::launch::Client;
-    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or("proxyLaunchFailed")?;
+    let client_app = settings.apps.iter().find(|entry| entry.id == id).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
     let form = match (proxy::BuiltIn::of(&client_app.id), &client_app.command) {
         // `open` gives the proxy to the app itself.
         (Some(proxy::BuiltIn::ClaudeApp | proxy::BuiltIn::CodexApp), _) => PassThroughForm::Desktop,
@@ -248,7 +248,7 @@ pub(super) async fn pass_through_route(
     permit: Option<super::app_guard::LaunchPermit>,
 ) -> Result<Option<RouteLine>, &'static str> {
     let (app, settings, id) = (app.clone(), settings.clone(), id.to_owned());
-    let providers = controller.lock().map_err(|_| "workerUnavailable")?.providers.clone();
+    let providers = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.providers.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let service = app.state::<crate::remote::service::Service>();
         if mode != Mode::Preview {
@@ -262,7 +262,7 @@ pub(super) async fn pass_through_route(
         Ok(opened)
     })
     .await
-    .map_err(|_| "proxyLaunchFailed")?
+    .map_err(crate::journal::because("proxyLaunchFailed"))?
 }
 
 /// The work of `pass_through_route` once the place was asked (`Through::check`). It blocks.
@@ -278,7 +278,7 @@ pub(super) fn open_through(
     use crate::providers::Scope;
     use crate::remote::stream::Service as Shared;
     let (form, name) = pass_through_form(settings, id)?;
-    let saved_route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()).ok_or("proxyLaunchFailed")?;
+    let saved_route = settings.apps.iter().find(|entry| entry.id == id).map(|entry| entry.route.clone()).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
     let (place, streams, scope) = match through {
         Through::Hub(hub, via) => {
             let shared_service = via.as_deref().map_or(Shared::PassThrough, |via| Shared::bridged(via, Shared::PassThrough));
@@ -313,7 +313,7 @@ pub(super) fn open_through(
                 .map(|()| None)
         }
         (PassThroughForm::Desktop, Mode::Preview) => {
-            let shown = proxy::desktop_line(id).ok_or("proxyLaunchFailed")?;
+            let shown = proxy::desktop_line(id).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
             Ok(Some(RouteLine { shown, secret: None, session: None, keyed: false }))
         }
         // The keyless listener of a desktop app lives with that app's process, so a line cannot hold it.

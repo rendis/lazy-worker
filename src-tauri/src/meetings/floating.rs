@@ -924,25 +924,25 @@ struct Live {
 /// Later changes arrive as events.
 pub fn live(app: &AppHandle, controller: &Controller) -> Result<Value, &'static str> {
     let (recording, vault, screens, summaries, live_format) = {
-        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
         (tools.meetings.recording(), tools.meetings.vault(), tools.meetings.screens(), tools.meetings.summaries(), tools.activity.preferences().meetings.live_format)
     };
     let window = window_state(app, LABEL);
     let Some(current) = recording else {
-        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), marked: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default(), summary_status: Default::default(), live_format }).map_err(|_| "workerUnavailable");
+        return serde_json::to_value(Live { recording: None, window, segments: Vec::new(), formatted: Vec::new(), summary: None, marks: Vec::new(), marked: Vec::new(), notes: String::new(), voices: Default::default(), pictures: Vec::new(), screen: Default::default(), summary_status: Default::default(), live_format }).map_err(crate::journal::because("workerUnavailable"));
     };
     let meeting = vault.read(&current.id)?;
     let screen = screens.status(&current.id);
     let summary_status = summaries.status(&current.id);
     serde_json::to_value(Live { recording: Some(current), window, segments: meeting.segments, formatted: meeting.formatted, summary: meeting.summary, marks: meeting.marks, marked: meeting.marked, notes: meeting.notes, voices: meeting.voices, pictures: meeting.pictures, screen, summary_status, live_format })
-        .map_err(|_| "workerUnavailable")
+        .map_err(crate::journal::because("workerUnavailable"))
 }
 
 /// "Abrir": brings the panel forward on the meeting. The panel listens for the event and opens it.
 pub fn open_in_app(app: &AppHandle, id: &str) -> Result<(), &'static str> {
     crate::presentation::require_visible(app)?;
-    let main = app.get_webview_window("main").ok_or("workerUnavailable")?;
-    reveal::show(&main).map_err(|_| "workerUnavailable")?;
+    let main = app.get_webview_window("main").ok_or_else(crate::journal::missing("workerUnavailable"))?;
+    reveal::show(&main).map_err(crate::journal::because("workerUnavailable"))?;
     let _ = app.emit_to("main", "meeting-open", json!({ "id": id }));
     // The window steps aside while the person reads the meeting. `sync` brings it back when the app view is left,
     // and the menu bar item brings it back at once.

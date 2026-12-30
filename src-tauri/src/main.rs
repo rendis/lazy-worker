@@ -9,6 +9,7 @@ mod clipboard;
 mod devices;
 mod dispatch;
 mod inbox;
+mod journal;
 mod launcher;
 mod shortcut;
 mod lid;
@@ -83,6 +84,12 @@ impl Tools {
             proxy: self.proxy.status(),
             meetings: self.meetings.status(),
         }
+    }
+
+    /// The mode of each tool, for the journal.
+    fn modes(&mut self) -> [(&'static str, &'static str); 4] {
+        let now = self.statuses();
+        [("activity", now.activity.mode), ("caffeinate", now.caffeinate.mode), ("proxy", now.proxy.mode), ("meetings", now.meetings.mode)]
     }
 
     /// The tools an update must start again after its restart.
@@ -279,6 +286,7 @@ const RESTART_AFTER: Duration = Duration::from_secs(20);
 
 /// No window can draw any more, so the app starts again as it was. The Board saved its last change as the person made it.
 fn web_engine_ended(app: &tauri::AppHandle) {
+    journal::event_paced("engine", &[], &[]);
     static ONCE: std::sync::Once = std::sync::Once::new();
     if app.state::<Launched>().0.elapsed() > RESTART_AFTER {
         ONCE.call_once(|| {
@@ -321,7 +329,7 @@ fn follow_models(app: &tauri::AppHandle, engines: &meetings::engine::Engines, to
     if now == seen {
         return;
     }
-    let saved = tools.lock().map_err(|_| "saveFailed").and_then(|mut tools| {
+    let saved = tools.lock().map_err(crate::journal::because("saveFailed")).and_then(|mut tools| {
         let mut preferences = tools.activity.preferences();
         preferences.meeting_models = now;
         tools.activity.save_preferences(preferences)
@@ -379,6 +387,7 @@ fn main() {
     if let Some(code) = providers::launch::run_if_requested() {
         std::process::exit(code);
     }
+    journal::watch_panics();
     // The adapters of this system, built once. Domain types take the fields they need.
     let system = platform::system();
     platform::prepare_windows();
@@ -420,6 +429,7 @@ fn main() {
             let system = app.state::<platform::System>().inner().clone();
             let directory = app.path().app_config_dir()?;
             preferences::prepare(&directory)?;
+            let last_run = journal::start(&directory);
             // A copy that is not a release keeps the numbers of Meetings to tune it (never content).
             meetings::diagnostics::start(&directory);
             // And keeps the audio of a recording for the speech benchmark only when asked (`LW_KEEP_SPEECH_AUDIO`).
@@ -436,6 +446,7 @@ fn main() {
             if first_run && system.secrets.asks_person() {
                 keychain_gate::close_until_allowed();
             }
+            journal::follow(app.handle(), last_run);
             app.manage(FirstRun(first_run));
             let mut preferences = preferences::load(&path)?;
             let vault = Arc::new(meetings::Vault::new(directory.join("meetings"), system.secrets.clone(), system.verification.clone(), system.session_activity.clone()));
@@ -834,6 +845,7 @@ fn main() {
                 app.handle().clone()
             };
             let mut seconds = 0u64;
+            let mut modes_before = [("activity", "off"), ("caffeinate", "off"), ("proxy", "off"), ("meetings", "off")];
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(1));
                 seconds += 1;
@@ -848,10 +860,15 @@ fn main() {
                 tools.caffeinate.follow_charger();
                 tools.proxy.status();
                 tools.reconcile_lid();
+                let modes = tools.modes();
                 let vault = tools.meetings.vault();
                 let summaries = tools.meetings.summaries();
                 let settings = tools.activity.preferences().meetings;
                 drop(tools);
+                for (tool, was, is) in modes_before.iter().zip(modes).filter(|(was, is)| **was != *is).map(|(was, is)| (is.0, was.1, is.1)) {
+                    journal::event("state", &[("tool", tool.into()), ("was", was.into()), ("is", is.into())]);
+                }
+                modes_before = modes;
                 // The vault locks when the screen locks, or after the idle time that the person chose.
                 vault.tick(settings.require_touch_id, settings.relock);
                 // "Guardar transcripciones": once a minute, an open vault drops the transcript of one meeting that is past its time.
@@ -920,6 +937,7 @@ fn main() {
                 tools.providers.stop_all();
                 tools.reconcile_lid();
             };
+            journal::end();
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {

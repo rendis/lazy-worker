@@ -527,8 +527,8 @@ impl GuardHost for LiveHost {
 
     fn launch_direct(&self, client_id: &str, mut permit: LaunchPermit) -> Result<(), &'static str> {
         let (settings, providers) = {
-            let controller = self.app.try_state::<Controller>().ok_or("workerUnavailable")?;
-            let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+            let controller = self.app.try_state::<Controller>().ok_or_else(crate::journal::missing("workerUnavailable"))?;
+            let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
             (tools.activity.preferences().proxy, tools.providers.clone())
         };
         proxy::launch(&settings, client_id)?;
@@ -539,20 +539,20 @@ impl GuardHost for LiveHost {
 
     fn launch_pass_through(&self, client_id: &str, route: &Route, permit: LaunchPermit) -> Result<(), &'static str> {
         let (settings, providers) = {
-            let controller = self.app.try_state::<Controller>().ok_or("workerUnavailable")?;
-            let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+            let controller = self.app.try_state::<Controller>().ok_or_else(crate::journal::missing("workerUnavailable"))?;
+            let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
             (tools.activity.preferences().proxy, tools.providers.clone())
         };
-        let service = self.app.try_state::<Service>().ok_or("workerUnavailable")?;
-        let through = Through::of(route).ok_or("proxyLaunchFailed")?;
+        let service = self.app.try_state::<Service>().ok_or_else(crate::journal::missing("workerUnavailable"))?;
+        let through = Through::of(route).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
         // `pass_through_ready` has just asked the device.
         super::launch::open_through(&service, &providers, &settings, client_id, through, super::launch::Mode::Open, Some(permit)).map(drop)
     }
 
     fn quit_to_reopen(&self, client_id: &str, route: &Route) -> Result<(), &'static str> {
         let providers = {
-            let controller = self.app.try_state::<Controller>().ok_or("workerUnavailable")?;
-            let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+            let controller = self.app.try_state::<Controller>().ok_or_else(crate::journal::missing("workerUnavailable"))?;
+            let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
             tools.providers.clone()
         };
         providers.quit_to_reopen(client_id, route, &proxy::SystemDesktop)

@@ -119,7 +119,7 @@ impl crate::providers::Desktop for SystemDesktop {
     }
 
     fn open(&self, launch: &AppLaunch) -> Result<(), &'static str> {
-        platform::applications().launch(launch).map_err(|_| "proxyLaunchFailed")
+        platform::applications().launch(launch).map_err(crate::journal::because("proxyLaunchFailed"))
     }
 
     fn quit(&self, bundle: &str, pid: i32) -> Result<(), &'static str> {
@@ -136,7 +136,7 @@ enum Start {
 /// The command of a client whose route leaves from this Mac, as it runs.
 pub fn plan_command(settings: &ProxySettings, id: &str) -> Result<String, &'static str> {
     match start(settings, id)? {
-        Start::Desktop(launch) => platform::applications().line(&launch).map_err(|_| "proxyLaunchFailed"),
+        Start::Desktop(launch) => platform::applications().line(&launch).map_err(crate::journal::because("proxyLaunchFailed")),
         Start::Line(line) => Ok(line),
     }
 }
@@ -146,7 +146,7 @@ fn start(settings: &ProxySettings, id: &str) -> Result<Start, &'static str> {
         .apps
         .iter()
         .find(|app| app.id == id)
-        .ok_or("proxyLaunchFailed")?;
+        .ok_or_else(crate::journal::missing("proxyLaunchFailed"))?;
     match &app.route {
         Route::Plan => {}
         // A provider spends this device's key, so it opens through `LaunchWithProvider`, which only the person here sends.
@@ -160,7 +160,7 @@ fn start(settings: &ProxySettings, id: &str) -> Result<Start, &'static str> {
     let command = match (&app.command, built_in.and_then(BuiltIn::bundle)) {
         (Some(command), _) => command.clone(),
         (None, Some(bundle)) => return Ok(Start::Desktop(AppLaunch { app: AppId::new(bundle), env: Vec::new(), args: Vec::new() })),
-        (None, None) => built_in.and_then(BuiltIn::command).ok_or("proxyLaunchFailed")?.to_owned(),
+        (None, None) => built_in.and_then(BuiltIn::command).ok_or_else(crate::journal::missing("proxyLaunchFailed"))?.to_owned(),
     };
     // A Pass-through reaches a client through HTTPS_PROXY now, so `{server}` names nothing.
     if command.contains("{server}") {
@@ -174,12 +174,12 @@ pub fn launch(settings: &ProxySettings, id: &str) -> Result<(), &'static str> {
         Start::Desktop(launch) => platform::applications().launch(&launch),
         Start::Line(line) => platform::terminal().open_line(id, &line),
     };
-    opened.map_err(|_| "proxyLaunchFailed")
+    opened.map_err(crate::journal::because("proxyLaunchFailed"))
 }
 
 /// Runs the hand-off of a launch in a terminal, with the setup of the person, so the client is found.
 pub fn open_in_terminal(name: &str, run: &crate::platform::Run) -> Result<(), &'static str> {
-    crate::platform::terminal().open(name, run, crate::platform::Setup::Person).map_err(|_| "proxyLaunchFailed")
+    crate::platform::terminal().open(name, run, crate::platform::Setup::Person).map_err(crate::journal::because("proxyLaunchFailed"))
 }
 
 #[derive(Clone, Serialize, Default)]

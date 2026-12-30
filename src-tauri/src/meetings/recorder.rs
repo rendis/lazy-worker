@@ -845,6 +845,7 @@ impl Engine {
 
     /// The session did not open: the recording that waits for it ends, and the tool says why.
     fn failed(recorder: &Arc<Recorder>, code: Code, controls: &Receiver<Control>) {
+        crate::journal::event("meeting", &[("part", "open".into()), ("code", code.into())]);
         let abandoned = {
             let mut shared = recorder.shared.lock().unwrap();
             let abandoned = shared.recording.take();
@@ -873,6 +874,7 @@ impl Engine {
     }
 
     fn fail(&mut self, code: Code) {
+        crate::journal::event("meeting", &[("part", "capture".into()), ("code", code.into())]);
         let cut = {
             let mut shared = self.recorder.shared.lock().unwrap();
             let cut = shared.recording.is_some() || !shared.held.is_empty();

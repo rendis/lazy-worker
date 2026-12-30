@@ -664,6 +664,8 @@
                 <p class="settings-tested" id="version-tested" data-text="aboutTested" hidden></p>
                 <!-- What's new opens its window (`mountChangelog` in src/app/changelog.ts). -->
                 <div id="whats-new"></div>
+                <!-- Report a problem or an idea (`mountReport` in src/app/report.ts). -->
+                <div id="report-entry"></div>
               </div>
               <div class="settings-column">
                 <section class="settings-section">
@@ -1003,6 +1005,13 @@
       </template>
       <template data-ui="window" id="changelog-window" class="changelog-window" data-ui-icon="megaphone" data-ui-title="whatsNew">
         <div class="changelog" id="changelog-list" tabindex="0" aria-labelledby="changelog-title"></div>
+      </template>
+      <template data-ui="window" id="report-window" class="report-window" data-ui-icon="message-square" data-ui-title="reportTitle">
+        <div class="report-body" id="report-body"></div>
+        <div class="report-foot" id="report-foot"></div>
+        <footer class="report-actions" data-ui-footer>
+          <span data-ui="actionButton" id="report-send" data-ui-icon="external-link" data-ui-words="reportSend"></span>
+        </footer>
       </template>
       <template data-ui="window" id="guide-window" class="tour-window" data-ui-icon="circle-play" data-ui-title="guide">
         <div class="tour-body" id="guide-body"></div>

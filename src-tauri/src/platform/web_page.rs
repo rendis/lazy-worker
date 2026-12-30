@@ -9,6 +9,11 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 pub trait WebPage: Send + Sync {
     /// Opens `url` in the default browser. It refuses anything that is not a web address with a host.
     fn open(&self, url: &str) -> Result<(), Code>;
+
+    /// The longest address, in bytes, that `open` hands over whole.
+    fn longest(&self) -> usize {
+        usize::MAX
+    }
 }
 
 /// Whether `url` is one that an adapter may open: `https` or `http`, a host, and no control character or space.

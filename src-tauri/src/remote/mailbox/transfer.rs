@@ -284,11 +284,11 @@ impl Mailbox {
             return Err("mailboxUnknown");
         }
         let mut file = File::open(&path).map_err(|_| "mailboxMissing")?;
-        let size = file.metadata().map_err(|_| "filesIo")?.len();
+        let size = file.metadata().map_err(crate::journal::because_io("filesIo"))?.len();
         if offset > size {
             return Err("badRequest");
         }
-        file.seek(SeekFrom::Start(offset)).map_err(|_| "filesIo")?;
+        file.seek(SeekFrom::Start(offset)).map_err(crate::journal::because_io("filesIo"))?;
         let want = usize::try_from((size - offset).min(CHUNK as u64)).unwrap_or(CHUNK);
         let mut buffer = vec![0u8; want];
         file.read_exact(&mut buffer).map_err(|_| "filesChanged")?;

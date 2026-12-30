@@ -115,7 +115,7 @@ async fn set_lid_mode(
 ) -> Result<Value, &'static str> {
     // A choice of Sleep still changes the system when the switch is on, by the user or by this app.
     let changes_system = {
-        let tools = controller.lock().map_err(|_| "workerUnavailable")?;
+        let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
         mode != LidMode::Sleep || tools.lid.status().external || tools.lid.managed()
     };
     let power = app.state::<crate::platform::System>().power.clone();
@@ -125,7 +125,7 @@ async fn set_lid_mode(
             .await
             .map_err(|_| "lidAuthorizationFailed")??;
     }
-    let mut tools = controller.lock().map_err(|_| "workerUnavailable")?;
+    let mut tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
     let mut preferences = tools.activity.preferences();
     preferences.lid_awake = mode;
     tools.activity.save_preferences(preferences)?;

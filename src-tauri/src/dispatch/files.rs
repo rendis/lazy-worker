@@ -35,7 +35,7 @@ pub(super) async fn run(
                     .run(request)
             })
             .await
-            .map_err(|_| "workerUnavailable")?;
+            .map_err(crate::journal::because("workerUnavailable"))?;
         }
         Request::GrantFiles { id, scope, folders, mode, minutes } => {
             return tauri::async_runtime::spawn_blocking({
@@ -52,7 +52,7 @@ pub(super) async fn run(
                 }
             })
             .await
-            .map_err(|_| "workerUnavailable")?;
+            .map_err(crate::journal::because("workerUnavailable"))?;
         }
         Request::RevokeFiles { id } => {
             app
@@ -67,7 +67,7 @@ pub(super) async fn run(
                     move || crate::remote::pick::files(&app)
                 })
                 .await
-                .map_err(|_| "workerUnavailable")??,
+                .map_err(crate::journal::because("workerUnavailable"))??,
             );
         }
         Request::PickFolder => {
@@ -77,7 +77,7 @@ pub(super) async fn run(
                     move || crate::remote::pick::folder(&app)
                 })
                 .await
-                .map_err(|_| "workerUnavailable")??,
+                .map_err(crate::journal::because("workerUnavailable"))??,
             );
         }
         Request::PickSaveFile { name } => {
@@ -87,7 +87,7 @@ pub(super) async fn run(
                     move || crate::remote::pick::save(&app, &name)
                 })
                 .await
-                .map_err(|_| "workerUnavailable")??,
+                .map_err(crate::journal::because("workerUnavailable"))??,
             );
         }
         Request::QueueUpload { id, root, path, files } => {
@@ -112,7 +112,7 @@ pub(super) async fn run(
             app.state::<crate::remote::service::Service>()
                 .device(&id)
                 .ok_or("notPermitted")?;
-            let base = app.path().app_config_dir().map_err(|_| "remoteIo")?;
+            let base = app.path().app_config_dir().map_err(crate::journal::because("remoteIo"))?;
             let folder = crate::remote::transfers::open_folder(&base)?;
             app
                 .state::<crate::remote::transfers::Transfers>()

@@ -12,7 +12,7 @@ pub(super) async fn run(
         Request::GetProxyNetwork => json(
             tauri::async_runtime::spawn_blocking(proxy::network)
                 .await
-                .map_err(|_| "workerUnavailable")?,
+                .map_err(crate::journal::because("workerUnavailable"))?,
         ),
         Request::GetProxyPeers => json(locked("workerUnavailable")?.proxy.peers()),
         Request::GetProxyLog => {
@@ -25,7 +25,7 @@ pub(super) async fn run(
             json(log)
         }
         Request::DetectProxyApps => {
-            let mut installs = tauri::async_runtime::spawn_blocking(proxy::detect).await.map_err(|_| "workerUnavailable")?;
+            let mut installs = tauri::async_runtime::spawn_blocking(proxy::detect).await.map_err(crate::journal::because("workerUnavailable"))?;
             let (settings, providers) = {
                 let tools = locked("workerUnavailable")?;
                 (tools.activity.preferences().proxy, tools.providers.clone())
@@ -64,7 +64,7 @@ pub(super) async fn run(
             let launch_id = id.clone();
             tauri::async_runtime::spawn_blocking(move || proxy::launch(&settings, &launch_id))
                 .await
-                .map_err(|_| "proxyLaunchFailed")??;
+                .map_err(crate::journal::because("proxyLaunchFailed"))??;
             if is_desktop && !was_running {
                 if let Some(p) = permit.as_mut() {
                     p.arm_grace();
@@ -95,7 +95,7 @@ pub(super) async fn run(
             let client = id.clone();
             tauri::async_runtime::spawn_blocking(move || providers.quit_to_reopen(&client, &route, &proxy::SystemDesktop))
                 .await
-                .map_err(|_| "proxyLaunchFailed")??;
+                .map_err(crate::journal::because("proxyLaunchFailed"))??;
             return super::launch::pass_through_route(app, controller, &settings, &id, through, super::launch::Mode::Open, permit).await.map(|_| Value::Null);
         }
         Request::SaveProxyApps { apps } => update(app, controller, |p| p.proxy.apps = apps),

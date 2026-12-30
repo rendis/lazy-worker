@@ -382,24 +382,24 @@ impl Server {
         processes: Arc<dyn Processes>,
         limits: Limits,
     ) -> Result<Self, &'static str> {
-        let directory = path.parent().ok_or("remoteIo")?;
-        let name = path.file_name().and_then(|name| name.to_str()).ok_or("remoteIo")?;
+        let directory = path.parent().ok_or_else(crate::journal::missing("remoteIo"))?;
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(crate::journal::missing("remoteIo"))?;
         crate::platform::channel_path(directory, name)?;
-        let meta = fs::symlink_metadata(directory).map_err(|_| "remoteIo")?;
+        let meta = fs::symlink_metadata(directory).map_err(crate::journal::because_io("remoteIo"))?;
         if !meta.is_dir() || platform::check_private(directory).is_err() {
             return Err("remoteDirInvalid");
         }
         match platform::is_our_channel(&path) {
             // A socket that a past run left.
             Ok(true) => {
-                fs::remove_file(&path).map_err(|_| "remoteIo")?;
+                fs::remove_file(&path).map_err(crate::journal::because_io("remoteIo"))?;
             }
             Ok(_) => return Err("socketPathBusy"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("remoteIo"),
         }
         let listener = LocalListener::bind(&path).map_err(|_| "socketBindFailed")?;
-        crate::platform::make_private(&path).map_err(|_| "remoteIo")?;
+        crate::platform::make_private(&path).map_err(crate::journal::because_io("remoteIo"))?;
         let shared = Arc::new(Shared {
             peers,
             log,
@@ -415,7 +415,7 @@ impl Server {
         thread::Builder::new()
             .name("remote-accept".into())
             .spawn(move || accept(listener, accepting))
-            .map_err(|_| "remoteIo")?;
+            .map_err(crate::journal::because_io("remoteIo"))?;
         Ok(Self { shared, path })
     }
 
@@ -1046,6 +1046,9 @@ fn serve_requests(mut reader: BufReader<Dripped>, mut writer: LocalStream, share
             return reply(&mut writer, "notPaired");
         };
         let mut read = false;
+        // The journal keeps only a name that this app knows, never what the device wrote (`journal`).
+        let operation = crate::journal::Operation::named(&name);
+        let mut running = None;
         let result = match envelope.map(serde_json::from_value::<Request>) {
             Ok(Ok(request)) => {
                 // A chunk of a file is one of hundreds, so it never fills the log. Uploads and deletes are logged as events.
@@ -1053,6 +1056,7 @@ fn serve_requests(mut reader: BufReader<Dripped>, mut writer: LocalStream, share
                 if request.is_file_chunk() {
                     LAST_CHUNK.store(super::now(), Ordering::Relaxed);
                 }
+                running = operation.map(|operation| crate::journal::begin(operation, "fromDevice", read));
                 let origin = Origin::Remote(Permissions {
                     granted: peer.permissions.level.granted(),
                     screen: peer.permissions.screen,
@@ -1068,6 +1072,9 @@ fn serve_requests(mut reader: BufReader<Dripped>, mut writer: LocalStream, share
             }
             _ => Err("badRequest"),
         };
+        if let Some(running) = running {
+            running.end(&result);
+        }
         shared.peers.touch(id);
         let outcome = result.as_ref().map(|_| "ok").unwrap_or_else(|code| code);
         // A read that worked is not worth a line. Anything else is.

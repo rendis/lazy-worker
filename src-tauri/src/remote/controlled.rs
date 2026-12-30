@@ -527,7 +527,7 @@ impl Store {
     pub fn open(path: PathBuf, probe: Arc<dyn Probe>) -> Result<Self, &'static str> {
         let mut data = Data::read(&path)?;
         if data.migrate() {
-            let bytes = serde_json::to_vec_pretty(&data).map_err(|_| "remoteIo")?;
+            let bytes = serde_json::to_vec_pretty(&data).map_err(crate::journal::because("remoteIo"))?;
             write_atomic(&path, &bytes)?;
         }
         for device in Data::read(&held_file(&path))?.devices {
@@ -567,7 +567,7 @@ impl Store {
             let part = next.part(held);
             // The list that did not change stays as it is, but a change of nothing still writes the form of today.
             if part != data.part(held) || (!held && next == *data) {
-                let bytes = serde_json::to_vec_pretty(&part).map_err(|_| "remoteIo")?;
+                let bytes = serde_json::to_vec_pretty(&part).map_err(crate::journal::because("remoteIo"))?;
                 write_atomic(&path, &bytes)?;
             }
         }
@@ -665,7 +665,7 @@ impl Store {
         }
         let mut next = seen.clone();
         next.insert(id.to_owned(), version.to_owned());
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|_| "remoteIo")?;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(crate::journal::because("remoteIo"))?;
         write_atomic(&seen_file(&self.path), &bytes)?;
         *seen = next;
         Ok(())
@@ -694,7 +694,7 @@ impl Store {
             .remove(id);
         let mut seen = self.seen.lock().unwrap_or_else(|error| error.into_inner());
         if seen.remove(id).is_some() {
-            let bytes = serde_json::to_vec_pretty(&*seen).map_err(|_| "remoteIo")?;
+            let bytes = serde_json::to_vec_pretty(&*seen).map_err(crate::journal::because("remoteIo"))?;
             write_atomic(&seen_file(&self.path), &bytes)?;
         }
         Ok(removed)

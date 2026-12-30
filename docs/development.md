@@ -172,6 +172,10 @@ The command needs [uv](https://docs.astral.sh/uv/) on your `PATH`. Its `uvx` run
 
 The command reads local names from `.release.local.json`, which git ignores. Copy `scripts/release.local.example.json` and fill in the Developer ID identity, the `notarytool` keychain profile, and the keychain item that holds the updater key as JSON with `privateKey` and `publicKey`. Set `rustHome` when the release uses its own Rust toolchain. Keep the Tauri private key outside the repository and use the same key for every release.
 
+## The journal and the reports
+
+The app keeps a journal of what it did for 7 days at most, for the report that a person may send from **Settings › About**. [Journal and reports](agents/journal-and-reports.md) says what it takes by itself, what new code has to add, what may never enter, and how to read a report.
+
 ## Remote control
 
 Devices lets one device control another over the system SSH server. [Devices](user-guide.md#devices) in the user guide shows the steps, and [Security](user-guide.md#security) lists the risks.

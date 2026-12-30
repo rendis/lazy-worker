@@ -354,6 +354,17 @@
 .onboarding-footer .onboarding-later { flex: 1; margin: 0 16px; text-align: center; line-height: 1.35; }
 .onboarding-later[hidden] { display: none; }
 
+.report-window { grid-template-rows: auto minmax(0, 1fr) auto auto; width: min(600px, 100%); height: auto; max-height: 100%; }
+.report-body { display: grid; align-content: start; gap: 12px; min-height: 0; padding: 2px; overflow: hidden auto; }
+.report-body > .segments { justify-self: start; }
+.report-foot { padding-top: 12px; }
+.report-foot .collapse .setting-note { margin-top: 10px; }
+.report-text { box-sizing: border-box; width: 100%; height: auto; min-height: 116px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-m, 8px); font-size: 13.5px; line-height: 1.45; resize: none; }
+.report-record-part { display: grid; gap: 6px; min-width: 0; }
+.report-record-part > .disclosure { justify-self: start; }
+.report-record { box-sizing: border-box; max-height: 180px; margin: 4px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--hairline); border-radius: var(--radius-m, 8px); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.report-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+
 .changelog-window { grid-template-rows: auto minmax(0, 1fr) auto; width: min(560px, 100%); }
 /* The list scrolls inside the window, and its end fades out so text never looks cut off. */
 .changelog { min-height: 0; padding: 4px 6px 22px 2px; overflow: hidden auto; border-top: 1px solid var(--hairline); -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }

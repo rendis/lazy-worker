@@ -5,6 +5,7 @@
 //! Everything that comes back is untrusted. It is size-capped, parsed strictly, and an error
 //! word that we do not know becomes `remoteFailed`.
 
+use crate::journal;
 use super::{
     controlled::{Controlled, Store},
     identity::DeviceId,
@@ -299,10 +300,12 @@ impl Client {
                 }
                 match self.transport.open(device) {
                     Ok(pipes) => {
+                        journal::event_paced("link", &[("is", "open".into())], &[]);
                         self.set_end(Some(pipes.end.clone()));
                         state.link = Some(Link::new(pipes));
                     }
                     Err(code) => {
+                        journal::event_paced("link", &[("is", "refused".into()), ("code", code.into())], &[]);
                         state.retry = Some((Instant::now() + self.backoff, code));
                         return Err(code);
                     }
@@ -350,7 +353,9 @@ impl Client {
     fn drop_link(&self, state: &mut State, dead: &Dead) -> &'static str {
         self.live.store(false, Ordering::Release);
         self.set_end(None);
-        state.link.take().map_or("remoteFailed", |link| link.bury(dead))
+        let code = state.link.take().map_or("remoteFailed", |link| link.bury(dead));
+        journal::event_paced("link", &[("is", "lost".into()), ("code", code.into())], &[]);
+        code
     }
 }
 
@@ -567,16 +572,16 @@ pub(crate) mod testing {
     impl Transport for HelperTransport {
         fn open(&self, _: &Controlled) -> Result<Pipes, &'static str> {
             self.opened.fetch_add(1, Ordering::SeqCst);
-            let (ours, theirs) = LocalStream::pair().map_err(|_| "sshFailed")?;
-            let input = theirs.try_clone().map_err(|_| "sshFailed")?;
+            let (ours, theirs) = LocalStream::pair().map_err(crate::journal::because_io("sshFailed"))?;
+            let input = theirs.try_clone().map_err(crate::journal::because_io("sshFailed"))?;
             let output = Output::new(theirs);
             let (socket, id) = (self.socket.clone(), DeviceId::parse(&self.peer)?);
             thread::spawn(move || {
                 helper::session(&socket, &Role::Peer(id), input, output);
             });
             Ok(Pipes {
-                reader: Box::new(ours.try_clone().map_err(|_| "sshFailed")?),
-                writer: Box::new(ours.try_clone().map_err(|_| "sshFailed")?),
+                reader: Box::new(ours.try_clone().map_err(crate::journal::because_io("sshFailed"))?),
+                writer: Box::new(ours.try_clone().map_err(crate::journal::because_io("sshFailed"))?),
                 end: Arc::new(SocketEnd(ours)),
             })
         }

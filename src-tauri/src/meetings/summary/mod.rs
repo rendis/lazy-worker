@@ -661,7 +661,7 @@ impl Summaries {
                     }
                 }
             })
-            .map_err(|_| "workerUnavailable")?;
+            .map_err(crate::journal::because_io("workerUnavailable"))?;
         Ok(())
     }
 
@@ -735,6 +735,7 @@ impl Summaries {
     }
 
     fn failed(&self, meeting: &str, pass: &'static str, code: Code, track: Option<&Track>) {
+        crate::journal::event_paced("meeting", &[("part", "summary".into()), ("pass", pass.into()), ("code", code.into())], &[]);
         self.state(meeting, pass, "failed", Some(code));
         // A pass that repeats does not repeat its banner. The final summary always speaks: the meeting is over.
         let first = track.is_none_or(|track| pass == "final" || track.state.lock().unwrap().warned.insert(code));

@@ -224,7 +224,7 @@ impl Ring {
                     return Err("remoteFileInvalid");
                 }
                 fs::read(&path)
-                    .map_err(|_| "remoteIo")?
+                    .map_err(crate::journal::because_io("remoteIo"))?
                     .iter()
                     .filter(|&&byte| byte == b'\n')
                     .count()
@@ -239,18 +239,18 @@ impl Ring {
     }
 
     fn append(&self, entry: &Entry) -> Result<(), &'static str> {
-        let mut line = serde_json::to_vec(entry).map_err(|_| "remoteIo")?;
+        let mut line = serde_json::to_vec(entry).map_err(crate::journal::because("remoteIo"))?;
         line.push(b'\n');
         let mut lines = self.lines.lock().unwrap_or_else(|error| error.into_inner());
         let mut file = crate::platform::append_private(&self.path)
-            .map_err(|_| "remoteIo")?;
-        file.write_all(&line).map_err(|_| "remoteIo")?;
+            .map_err(crate::journal::because_io("remoteIo"))?;
+        file.write_all(&line).map_err(crate::journal::because_io("remoteIo"))?;
         *lines += 1;
         if *lines > MAX_ENTRIES + SLACK {
             let kept = self.read_file();
             let mut bytes = Vec::new();
             for kept in &kept {
-                bytes.extend(serde_json::to_vec(kept).map_err(|_| "remoteIo")?);
+                bytes.extend(serde_json::to_vec(kept).map_err(crate::journal::because("remoteIo"))?);
                 bytes.push(b'\n');
             }
             write_atomic(&self.path, &bytes)?;

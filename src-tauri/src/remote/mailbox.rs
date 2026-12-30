@@ -322,12 +322,12 @@ impl Mailbox {
         };
         let mut inner = self.lock();
         inner.settings.folder = folder;
-        let data = serde_json::to_vec(&inner.settings).map_err(|_| "saveFailed")?;
+        let data = serde_json::to_vec(&inner.settings).map_err(crate::journal::because("saveFailed"))?;
         let path = self.dir.join("settings.json");
         platform::open_private(&path, false)
             .and_then(|file| file.set_len(0).map(|()| file))
             .and_then(|mut file| file.write_all(&data))
-            .map_err(|_| "saveFailed")?;
+            .map_err(crate::journal::because_io("saveFailed"))?;
         let parties: Vec<Party> = inner.conversations.keys().cloned().collect();
         drop(inner);
         for party in &parties {

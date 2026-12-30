@@ -745,6 +745,14 @@ Appear active and Hide while sharing need it.
 
 If Appear active still reports a permission error while Lazy Worker is enabled, select its entry in the list and click **−**. Click **+**, choose `/Applications/Lazy Worker.app`, and enable it again.
 
+## Report a problem or an idea
+
+**Settings → About → Report a problem or an idea** opens a window with your words and nothing else. Choose **Problem** or **Idea**, write, and select **Continue on GitHub**: your browser opens a new issue, filled in, and you send it there with your account. Anyone can read an issue. Without an account, the copy button gives you the same report as text.
+
+For a problem, **Include the internal record** adds what the app did, when, and what failed. It is off until you turn it on, and **See what it says** shows all of it first. The record holds fixed words of the app and numbers: operations, error codes, durations and places in our source. It holds no names, texts, files, addresses or keys, because the code that writes it accepts none. It stays on this device for 7 days at most, and its times count back from the report, so with the date of the issue they say when each thing happened.
+
+After a crash, the bell says **Lazy Worker closed by itself** and leads to the same window. The record then says what the app was doing, and on Mac also where in the app it failed.
+
 ## Updates
 
 Lazy Worker checks GitHub Releases at launch and every hour. It also checks when you open the panel and the last check is older than 15 minutes. After a check that fails, for example with no network, it tries again in five minutes. **Settings › About** shows the time of the last check, and its arrows button checks at once. After an update, **What’s new** shows the changes once. **What’s new** in Settings opens the changes of the version you run, and **Every version on GitHub** opens the notes of every version in your browser. A new version appears in the menu and in the panel. Choose **Later** to keep working and find the update again in Settings: the notice of that version does not come back on its own, and a newer version shows again. **Restart to update** looks for a newer version once more, so one restart always reaches the latest. It downloads and verifies the package, then replaces and restarts Lazy Worker. The restart stops the tools that are on, and the new version starts them again with their saved settings. Their sessions start from zero. A Proxy server drops its open connections for the restart, and the clients you opened stay open.

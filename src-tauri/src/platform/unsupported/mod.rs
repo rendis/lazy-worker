@@ -37,6 +37,7 @@ pub fn system() -> System {
         clipboard: clipboard(),
         login_item: login_item(),
         web_page: Arc::new(Unsupported),
+        crash_reports: Arc::new(Unsupported),
         settings: settings(),
         app_mirror: Arc::new(Unsupported),
         link_priority: Arc::new(Unsupported),
@@ -583,6 +584,12 @@ impl LoginItem for Unsupported {
 impl WebPage for Unsupported {
     fn open(&self, _: &str) -> Result<(), Code> {
         Err(UNSUPPORTED)
+    }
+}
+
+impl CrashReports for Unsupported {
+    fn since(&self, _: u64) -> Vec<Crash> {
+        Vec::new()
     }
 }
 

@@ -127,6 +127,8 @@ export function launcherWords(t: (key: Message) => string): LauncherWords {
     actionLocal: t("thisDevice"),
     read: t("helpLauncherRead"),
     help: t("help"),
+    report: t("reportTitle"),
+    reportAbout: t("reportRowAbout"),
     whiteboard: t("whiteboard"),
     boardLibrary: t("wbLibrary"),
     annotateScreen: t("wbAnnotateScreen"),

@@ -110,7 +110,7 @@ fn pins_of(program: &str) -> Result<Pins, &'static str> {
     let query = |kind: &str| -> Result<String, &'static str> {
         let mut command = tool(program);
         command.args(["-Q", kind]).stdin(Stdio::null());
-        let output = command.output().map_err(|_| "sshFailed")?;
+        let output = command.output().map_err(crate::journal::because_io("sshFailed"))?;
         if !output.status.success() {
             return Err("sshFailed");
         }
@@ -462,7 +462,7 @@ impl HostFile {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 write_profile(layout, profile)?;
-                fs::read_to_string(&base).map_err(|_| "remoteIo")?
+                fs::read_to_string(&base).map_err(crate::journal::because_io("remoteIo"))?
             }
             Err(_) => return Err("remoteIo"),
         };
@@ -541,7 +541,7 @@ impl Call {
     /// Starts ssh and puts the first line on its input. A failed write leaves the reason to ssh,
     /// whose stderr says it.
     pub fn spawn(&mut self) -> Result<std::process::Child, &'static str> {
-        let mut child = self.command.spawn().map_err(|_| "sshFailed")?;
+        let mut child = self.command.spawn().map_err(crate::journal::because_io("sshFailed"))?;
         if let Some(stdin) = child.stdin.as_mut() {
             let _ = stdin.write_all(self.opening.line().as_bytes());
         }
@@ -795,7 +795,7 @@ pub(super) fn execute(
     if input.len() > MAX_INPUT {
         return Err("sshInputTooLarge");
     }
-    let mut child = command.spawn().map_err(|_| "sshFailed")?;
+    let mut child = command.spawn().map_err(crate::journal::because_io("sshFailed"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.to_vec();
         // A thread writes, so a child that does not read cannot block us.
@@ -803,8 +803,8 @@ pub(super) fn execute(
             let _ = stdin.write_all(&input);
         });
     }
-    let stdout = capture(child.stdout.take().ok_or("sshFailed")?, STDOUT_CAP, true);
-    let stderr = capture(child.stderr.take().ok_or("sshFailed")?, STDERR_CAP, false);
+    let stdout = capture(child.stdout.take().ok_or_else(crate::journal::missing("sshFailed"))?, STDOUT_CAP, true);
+    let stderr = capture(child.stderr.take().ok_or_else(crate::journal::missing("sshFailed"))?, STDERR_CAP, false);
     let start = Instant::now();
     let (mut timed_out, mut truncated) = (false, false);
     let status = loop {
@@ -820,7 +820,7 @@ pub(super) fn execute(
         timed_out = start.elapsed() >= timeout;
         if truncated || timed_out {
             let _ = child.kill();
-            break child.wait().map_err(|_| "sshFailed")?;
+            break child.wait().map_err(crate::journal::because_io("sshFailed"))?;
         }
         thread::sleep(Duration::from_millis(10));
     };
