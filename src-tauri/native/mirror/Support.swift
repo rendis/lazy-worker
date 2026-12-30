@@ -4,11 +4,12 @@ import AppKit
 import ApplicationServices
 
 /// Exit codes the app reads: 0 clean end, 1 error, 3 this system cannot mirror, 4 a permission is missing, 6 the person
-/// here uses the app (5 is a locked screen, which only Linux says).
+/// here uses the app, 5 the screen is locked.
 enum Exit {
     static let failed: Int32 = 1
     static let unsupported: Int32 = 3
     static let permission: Int32 = 4
+    static let locked: Int32 = 5
     static let inUse: Int32 = 6
     // How a viewer ended, for the app that opens its window again (`MirrorEnd` in `platform/app_mirror.rs`). 0 is that
     // the other device or the app ended it, and nobody said why.
@@ -18,6 +19,12 @@ enum Exit {
     static let system: Int32 = 11
     /// The application there is over, which also happens when that device shuts down.
     static let gone: Int32 = 12
+}
+
+/// Whether the screen of this device is locked. Its applications show no window then.
+func screenLocked() -> Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
 }
 
 /// The exit code of a program that is asked to end, or whose other end left.

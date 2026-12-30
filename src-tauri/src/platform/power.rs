@@ -2,6 +2,7 @@
 
 use super::Code;
 use serde::Serialize;
+use std::path::Path;
 
 /// What a hold keeps awake. A field this system has no meaning for is ignored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -27,6 +28,12 @@ pub trait Power: Send + Sync {
     fn supports(&self) -> KeepAwake;
     /// Keeps the device awake as `how` says, for `seconds` or until dropped.
     fn hold(&self, how: &KeepAwake, seconds: Option<u32>) -> Result<Box<dyn AwakeHold>, Code>;
+    /// Keeps the device awake as `how` says for `seconds` more, also once this app has ended, while its next run starts.
+    /// `lid` is the file that leaves the lid switch on for that run, which takes the file (`lid::Lid`). When it is still
+    /// there after that time nobody came for it: the file goes, and the lid sleeps again.
+    fn hold_past_exit(&self, _how: &KeepAwake, _seconds: u32, _lid: Option<&Path>) -> Result<(), Code> {
+        Err("caffeinateStartFailed")
+    }
     /// Whether the charger is connected, or `None` when the system did not say. It can be slow.
     fn on_charger(&self) -> Option<bool>;
     /// Whether the app can keep this device awake with its lid closed.

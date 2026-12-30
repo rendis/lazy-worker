@@ -145,9 +145,7 @@ pub(super) async fn run(
                     let app = app.clone();
                     move || {
                         let viewer = app.state::<crate::platform::System>().app_mirror.clone();
-                        let handle = app.clone();
-                        let changed: std::sync::Arc<dyn Fn() + Send + Sync> =
-                            std::sync::Arc::new(move || drop(tauri::Emitter::emit_to(&handle, "main", crate::remote::mirror::CHANGED_EVENT, ())));
+                        let changed = crate::remote::service::mirrors_event(&app);
                         app.state::<crate::remote::service::Service>().use_application(&id, &bundle_id, viewer, crate::remote::service::waiting_words(&app), changed)
                     }
                 })

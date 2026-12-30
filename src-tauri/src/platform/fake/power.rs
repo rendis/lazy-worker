@@ -1,8 +1,11 @@
 use super::Calls;
 use crate::platform::{self, AwakeHold, Code, KeepAwake};
-use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc, Mutex,
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
 };
 
 /// Supports every field. Records each hold and counts the live ones.
@@ -10,6 +13,10 @@ use std::sync::{
 pub struct Power {
     pub held: Calls<(KeepAwake, Option<u32>)>,
     pub live: Arc<AtomicUsize>,
+    /// Each hold for the next run, with the file of the lid.
+    pub past_exit: Calls<(KeepAwake, u32, Option<PathBuf>)>,
+    /// Refuses such a hold, as a system without one does.
+    pub ends_with_app: AtomicBool,
     /// What a reading of the charger answers.
     pub charger: Mutex<Option<bool>>,
     pub charger_readings: AtomicUsize,
@@ -40,6 +47,14 @@ impl platform::Power for Power {
         self.held.push((*how, seconds));
         self.live.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Hold(self.live.clone())))
+    }
+
+    fn hold_past_exit(&self, how: &KeepAwake, seconds: u32, lid: Option<&Path>) -> Result<(), Code> {
+        if self.ends_with_app.load(Ordering::SeqCst) {
+            return Err("caffeinateStartFailed");
+        }
+        self.past_exit.push((*how, seconds, lid.map(Path::to_owned)));
+        Ok(())
     }
 
     fn on_charger(&self) -> Option<bool> {

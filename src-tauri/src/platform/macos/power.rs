@@ -5,12 +5,22 @@
 
 use crate::platform::{AwakeHold, Code, KeepAwake, Power};
 use std::{
+    os::unix::process::CommandExt,
     path::Path,
     process::{self, Child, Stdio},
     sync::Arc,
 };
 
 const PMSET: &str = "/usr/bin/pmset";
+const SUDO: &str = "/usr/bin/sudo";
+const CAFFEINATE: &str = "/usr/bin/caffeinate";
+/// Runs on its own after the app. Its arguments: the seconds, the file of the lid or nothing, the flags of `caffeinate`,
+/// and the command that lets the lid sleep. `rm` without `-f` works for one of the two that want the file: this, or
+/// the next run of the app, which renames it.
+const PAST_EXIT: &str = r#"seconds=$1 lid=$2 flags=$3; shift 3
+/usr/bin/caffeinate $flags -t "$seconds" &
+/bin/sleep "$seconds"
+[ -z "$lid" ] || { /bin/rm "$lid" && exec "$@"; }"#;
 const RULE: &str = "/etc/sudoers.d/lazy-worker-lid";
 
 pub fn adapter() -> Arc<dyn Power> {
@@ -55,6 +65,21 @@ impl Drop for Assertion {
     }
 }
 
+fn hold_past_exit(how: &KeepAwake, seconds: u32, lid: Option<&Path>, lid_sleeps: &[&str]) -> Result<Child, Code> {
+    crate::spawn::command("/bin/sh")
+        .args(["-c", PAST_EXIT, "sh", &seconds.to_string()])
+        .arg(lid.unwrap_or(Path::new("")))
+        .arg(flags(how).collect::<Vec<_>>().join(" "))
+        .args(lid_sleeps)
+        // macOS ends what is left in the group of an app that ended.
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "caffeinateStartFailed")
+}
+
 fn output(program: &str, args: &[&str]) -> Option<String> {
     let output = crate::spawn::command(program)
         .args(args)
@@ -74,7 +99,7 @@ impl Power for Commands {
     }
 
     fn hold(&self, how: &KeepAwake, seconds: Option<u32>) -> Result<Box<dyn AwakeHold>, Code> {
-        let mut command = crate::spawn::command("/usr/bin/caffeinate");
+        let mut command = crate::spawn::command(CAFFEINATE);
         // Watch the app itself so a forced exit also releases the assertion.
         command.args(flags(how)).arg("-w").arg(process::id().to_string());
         if let Some(seconds) = seconds {
@@ -87,6 +112,10 @@ impl Power for Commands {
             .spawn()
             .map_err(|_| "caffeinateStartFailed")?;
         Ok(Box::new(Assertion { child, timed: seconds.is_some() }))
+    }
+
+    fn hold_past_exit(&self, how: &KeepAwake, seconds: u32, lid: Option<&Path>) -> Result<(), Code> {
+        hold_past_exit(how, seconds, lid, &[SUDO, "-n", PMSET, "-a", "disablesleep", "0"]).map(drop)
     }
 
     fn on_charger(&self) -> Option<bool> {
@@ -103,7 +132,7 @@ impl Power for Commands {
 
     fn set_lid_sleep_disabled(&self, disabled: bool) -> Result<(), Code> {
         let value = if disabled { "1" } else { "0" };
-        output("/usr/bin/sudo", &["-n", PMSET, "-a", "disablesleep", value]).map(|_| ()).ok_or("lidChangeFailed")
+        output(SUDO, &["-n", PMSET, "-a", "disablesleep", value]).map(|_| ()).ok_or("lidChangeFailed")
     }
 
     /// True when the rule is installed.
@@ -177,6 +206,25 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(hold.held(), Ok(false));
+    }
+
+    #[test]
+    fn the_lid_sleeps_again_only_when_no_new_run_came_for_it() {
+        let directory = crate::remote::testing::scratch("past-exit");
+        let (lid, slept) = (directory.join("handed lid"), directory.join("slept"));
+        let run = |taken: bool| {
+            std::fs::write(&lid, []).unwrap();
+            let how = KeepAwake { system_idle: true, disk: true, ..KeepAwake::default() };
+            let mut child = hold_past_exit(&how, 1, Some(&lid), &["/usr/bin/touch", slept.to_str().unwrap()]).unwrap();
+            if taken {
+                std::fs::rename(&lid, directory.join("taken")).unwrap();
+            }
+            child.wait().unwrap();
+            slept.exists()
+        };
+        assert!(!run(true), "the new run has it, so its lid stays awake");
+        assert!(run(false) && !lid.exists());
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

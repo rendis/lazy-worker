@@ -152,6 +152,8 @@ struct Waiting {
     handed: HashSet<Mark>,
     /// How many times in a row the window of each was lost soon after it opened.
     short: HashMap<Mark, u32>,
+    /// The ones of which the person here heard that their device is locked.
+    told: HashSet<Mark>,
     /// When the app last had a reason to look for the devices on its own.
     armed: Option<Instant>,
 }
@@ -202,6 +204,7 @@ impl Pending {
     /// each time.
     pub fn lost(&self, mark: &Mark, lived: Duration) {
         let mut waiting = self.lock();
+        waiting.told.remove(mark);
         if lived >= LIVED {
             waiting.short.remove(mark);
             waiting.armed = Some(Instant::now());
@@ -235,6 +238,7 @@ impl Pending {
         waiting.ended.retain(|mark, _| stays(mark));
         waiting.handed.retain(stays);
         waiting.short.retain(|mark, _| stays(mark));
+        waiting.told.retain(stays);
         if let Some(bundles) = waiting.devices.get_mut(id) {
             bundles.retain(|(bundle, _)| !gone(bundle));
         }
@@ -306,6 +310,11 @@ impl Pending {
         waiting.devices.retain(|_, bundles| !bundles.is_empty());
         taken.sort();
         taken
+    }
+
+    /// Whether to say now that its device is locked: once, however many tries it takes until the window opens.
+    pub fn tells_locked(&self, mark: &Mark) -> bool {
+        self.lock().told.insert(mark.clone())
     }
 
     /// Asked right before an application that `take` handed out opens. False when the person opened it, closed it or
@@ -572,6 +581,19 @@ mod tests {
         pending.forget(A, None);
         age(&pending, SHUTS_DOWN);
         assert!(pending.settle(|_| Some(false)).is_empty() && !pending.waiting());
+    }
+
+    #[test]
+    fn a_locked_device_is_told_once_for_each_time_its_window_was_open() {
+        let pending = Pending::default();
+        let (text, other) = (mark(A, TEXT), mark(B, TEXT));
+        assert!(pending.tells_locked(&text) && !pending.tells_locked(&text));
+        pending.again(&text, Duration::ZERO);
+        assert!(!pending.tells_locked(&text) && pending.tells_locked(&other));
+        pending.lost(&text, LIVED);
+        assert!(pending.tells_locked(&text));
+        pending.forget(A, None);
+        assert!(pending.tells_locked(&text) && !pending.tells_locked(&other));
     }
 
     #[test]

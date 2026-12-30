@@ -1,7 +1,7 @@
 use crate::platform::{AwakeHold, Code, ExitWatch, KeepAwake, Power, ProcessId, Processes, RunningApp};
 use crate::run_for::{self, RunFor, RunMode};
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
 // Reading the power source starts a process, so the charger is checked every few ticks.
 const CHARGER_CHECK_TICKS: u8 = 5;
@@ -271,6 +271,17 @@ impl Caffeinate {
         session.ticks = (session.ticks + 1) % CHARGER_CHECK_TICKS;
     }
 
+    /// Leaves what the session holds now for the next run of the app, for `seconds` at most. False when nothing runs,
+    /// or when this system lets go of it with the app.
+    pub fn hold_past_exit(&mut self, seconds: u32, lid: Option<&Path>) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let mut how = session.settings.flags.session();
+        how.display |= session.worker.screen.is_some();
+        self.power.hold_past_exit(&how, seconds, lid).is_ok()
+    }
+
     pub fn set_active(&mut self, active: bool, settings: &CaffeinateSettings) -> Status {
         if !active {
             self.session = None;
@@ -339,6 +350,24 @@ mod tests {
     use super::*;
     use crate::platform::fake;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn what_the_session_holds_stays_for_the_next_run() {
+        let power = Arc::new(fake::Power::default());
+        *power.charger.lock().unwrap() = Some(true);
+        let mut tool = Caffeinate::new(Arc::new(fake::Processes::default()), power.clone());
+        assert!(!tool.hold_past_exit(9, None), "off, so there is nothing to leave");
+        let mut settings = CaffeinateSettings::default();
+        settings.flags.d = true;
+        tool.set_active(true, &settings);
+        tool.follow_charger();
+        assert!(tool.hold_past_exit(9, Some(Path::new("lid"))));
+        // The screen has a hold of its own on the charger, and it stays on too: a screen that goes off can lock.
+        let held = KeepAwake { system_on_charger: true, display: true, ..KeepAwake::default() };
+        assert_eq!(power.past_exit.all(), [(held, 9, Some("lid".into()))]);
+        power.ends_with_app.store(true, Ordering::SeqCst);
+        assert!(!tool.hold_past_exit(9, None));
+    }
 
     #[test]
     fn open_apps_come_first_by_name_and_are_not_listed_twice() {

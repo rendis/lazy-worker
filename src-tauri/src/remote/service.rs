@@ -186,6 +186,18 @@ impl Handler for Dispatcher {
     }
 }
 
+/// What follows a window of an application that opens or ends: the panel hears it, and the bell does not say any more
+/// that one which is open did not come back.
+pub fn mirrors_event(app: &AppHandle) -> Arc<dyn Fn() + Send + Sync> {
+    let app = app.clone();
+    Arc::new(move || {
+        let _ = tauri::Emitter::emit_to(&app, "main", mirror::CHANGED_EVENT, ());
+        for (id, bundle_id) in app.try_state::<Service>().map(|service| service.app_mirrors()).unwrap_or_default() {
+            crate::inbox::dismiss_item(&app, &format!("device:{id}"), Some(&bundle_id));
+        }
+    })
+}
+
 /// The bell says that a window that was open did not come back, and why.
 fn tell_not_back(app: &AppHandle, name: &str, bundle_id: &str, device: &Controlled, code: &str) {
     let detail = match code {
@@ -193,6 +205,7 @@ fn tell_not_back(app: &AppHandle, name: &str, bundle_id: &str, device: &Controll
         "useApplicationsNotAllowed" | "notPermitted" => "appUseNotAllowed",
         "appMirrorUnsupported" => "appMirrorUnsupportedNote",
         "appMirrorNotAllowed" => "appMirrorMissing",
+        crate::platform::MIRROR_LOCKED => "appMirrorNotBackLocked",
         _ => "appMirrorNotBackDetail",
     };
     // `name` is the device in the words of these codes.
@@ -2112,9 +2125,7 @@ impl Service {
             let _ = std::thread::Builder::new().name("app-mirror-quick".into()).spawn(move || {
                 let Some(service) = handle.try_state::<Service>() else { return };
                 let Some(system) = handle.try_state::<crate::platform::System>() else { return };
-                let notify = handle.clone();
-                let changed: Arc<dyn Fn() + Send + Sync> =
-                    Arc::new(move || drop(tauri::Emitter::emit_to(&notify, "main", mirror::CHANGED_EVENT, ())));
+                let changed = mirrors_event(&handle);
                 for bundle_id in bundles {
                     let not_back = service.open_waiting(&id, &bundle_id, system.app_mirror.clone(), waiting_words(&handle), changed.clone());
                     if let Some((code, device)) = not_back.and_then(|code| Some((code, service.device(&id)?))) {
@@ -2149,7 +2160,7 @@ impl Service {
     /// Opens one application that waited, unless the person opened or closed it since `take_waiting` gave it. A failure of
     /// a mark goes to the log. A window that was open is tried again while time can help (`mirror_quick::retry`), and
     /// this gives why when it does not come back. Either of them waits for the person at the device, who uses the
-    /// application or locked the screen.
+    /// application or locked the screen. A locked screen is said once, because only a person ends that wait.
     fn open_waiting(
         &self,
         id: &str,
@@ -2169,7 +2180,7 @@ impl Service {
         if was_open || matches!(code, crate::platform::MIRROR_IN_USE | crate::platform::MIRROR_LOCKED) {
             if let mirror_quick::Retry::After(pause) = mirror_quick::retry(code, running.quick_pending.looking(mirror_quick::LOOK_FOR)) {
                 running.quick_pending.again(&mark, pause);
-                return None;
+                return (was_open && code == crate::platform::MIRROR_LOCKED && running.quick_pending.tells_locked(&mark)).then_some(code);
             }
             running.not_open(id, bundle_id);
         }

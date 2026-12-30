@@ -54,6 +54,7 @@ func runHost(bundle: String, path: String?, size: (Int, Int), automatic: Bool) {
     // The host has no window and must never be the app in front: real keys go to the app in front.
     NSApplication.shared.setActivationPolicy(.accessory)
     _ = NSApplication.shared // a window server connection, which the capture needs
+    if screenLocked() { fail("the screen is locked", code: Exit.locked) }
     if automatic, inUseHere(bundle) { fail("the person here is using the application", code: Exit.inUse) }
     let wire = Wire()
     wire.start() // standard input closing ends the program, also while the app opens
@@ -100,7 +101,7 @@ func runHost(bundle: String, path: String?, size: (Int, Int), automatic: Bool) {
                     found = largest(own.filter { ids.contains($0.windowID) })
                 }
             }
-            guard let window = found else { fail("\(bundle) has no window") }
+            guard let window = found else { fail("\(bundle) has no window", code: screenLocked() ? Exit.locked : Exit.failed) }
             let made = HostSession(window: window, wire: wire)
             // Where the person there has the window, read before any display is made.
             made.original = window.frame

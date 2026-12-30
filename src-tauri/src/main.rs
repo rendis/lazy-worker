@@ -43,7 +43,10 @@ use caffeinate::Caffeinate;
 use proxy::Proxy;
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::Duration,
 };
@@ -239,6 +242,17 @@ impl Tools {
         self.statuses()
     }
 
+    /// Before a restart: a device with its lid closed sleeps, and locks, in the moment that nothing keeps it awake.
+    /// True when it stays awake: what this run holds then ends with its process, after the new hold began.
+    fn stay_awake_for_next_run(&mut self) -> bool {
+        let lid = self.lid.hand_over();
+        let stays = self.caffeinate.hold_past_exit(NEXT_RUN, lid.as_deref());
+        if !stays {
+            self.lid.take_back();
+        }
+        stays
+    }
+
     fn start_quick(&mut self, preferences: &preferences::Preferences, current: &Statuses) {
         if preferences.quick_start.activity
             && current.activity.supported
@@ -260,6 +274,11 @@ impl Tools {
 }
 
 type Controller = Arc<Mutex<Tools>>;
+
+/// The app ends to start again, and does not leave.
+static RESTARTS: AtomicBool = AtomicBool::new(false);
+/// How long the next run has to start before the device may sleep again.
+const NEXT_RUN: u32 = 120;
 
 /// How long a listener that comes back after a restart waits for its port.
 const RESTORE_WAIT: Duration = Duration::from_secs(10);
@@ -905,6 +924,7 @@ fn main() {
                 service.forget_open_applications();
             }
         }
+        RunEvent::ExitRequested { code: Some(tauri::RESTART_EXIT_CODE), .. } => RESTARTS.store(true, Ordering::SeqCst),
         RunEvent::Exit => {
             launcher::stop(app);
             whiteboard::host::stop(app);
@@ -924,13 +944,18 @@ fn main() {
                 recorder.stop_and_wait(Duration::from_secs(2));
             }
             if let Ok(mut tools) = controller.lock() {
+                let stays_awake = RESTARTS.load(Ordering::SeqCst) && tools.stay_awake_for_next_run();
                 tools.set_active(ToolId::Activity, false);
-                tools.set_active(ToolId::Caffeinate, false);
+                if !stays_awake {
+                    tools.set_active(ToolId::Caffeinate, false);
+                }
                 tools.set_active(ToolId::Proxy, false);
                 tools.set_active(ToolId::Meetings, false);
                 // Every token of a launch ends with the app, and so does every gateway.
                 tools.providers.stop_all();
-                tools.reconcile_lid();
+                if !stays_awake {
+                    tools.reconcile_lid();
+                }
             };
             journal::end();
         }
