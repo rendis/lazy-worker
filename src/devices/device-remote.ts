@@ -181,7 +181,8 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
     const access = ctx.labelButton(t("remoteAccessEnable"), "shield-check");
     access.button.addEventListener("click", () => { void ctx.enableAccess(access.button); });
     const offlineText = h("span", {});
-    const offlineBox = collapse(notice({ text: offlineText, icon: "plug-zap", action: device.held ? h("div", { class: "device-end" }, access.root, check.root) : check.root, tone: "pending", class: "device-offline" }));
+    const deniedEnd = ctx.deniedActions(device, () => ctx.controllerOf(device.id) !== undefined);
+    const offlineBox = collapse(notice({ text: offlineText, icon: "plug-zap", action: h("div", { class: "device-end" }, device.held && access.root, check.root, deniedEnd), tone: "pending", class: "device-offline" }));
     const root = h("div", { class: "device-body", "data-remote": "" }, offlineBox.root, tabs.root);
 
     return {
@@ -212,7 +213,7 @@ export function mountRemoteDevice(ctx: DevicesContext): RemoteApi {
         offlineBox.set(offline);
         const own = ctx.overview?.thisDevice.remoteAccess;
         const closed = current.held === true && own !== undefined && (own.remoteLogin === "off" || own.userAllowed === false);
-        if (current.held) only([access.root, check.root], closed ? [access.root] : [check.root]);
+        only([access.root, check.root, deniedEnd], [current.refusal === "denied" ? deniedEnd : current.held && closed ? access.root : check.root]);
         access.disable(ctx.enabling ? t("remoteAccessEnabling") : undefined, t("remoteAccessEnableTip"));
         fadeText(offlineText, refused ?? fill(t(closed ? "heldAccessOff" : current.held ? "heldOfflineLead" : "deviceOfflineLead"), { name: current.name }));
         const found = live.get(current.id);

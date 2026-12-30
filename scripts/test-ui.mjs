@@ -558,21 +558,37 @@ async function run() {
       await p.locator("#device-list .device-toggle").nth(1).evaluate(node => node.click());
       const offline = p.locator(".device-pane[data-open] .device-offline");
       await offline.waitFor({ state: "visible", timeout: 5000 });
-      assert(await offline.locator("button").count() === 1, "the offline notice has one Try again");
+      assert(await offline.locator("button:visible").count() === 1, "the offline notice has one Try again");
       assert(await pane.locator('[data-tab="permissions"]').isEnabled(), "its permissions here stay usable while offline");
       assert(await pane.locator(".device-open").isDisabled(), "Open its Lazy Worker waits while offline");
       await back.click();
-      // Letting another device control this one: two shortcuts, and a result that stays open.
+      // Letting another device control this one: a code, what it may do in screens of its own, and a result that stays open.
       const connect = p.locator(".pair-window:visible");
+      const size = async () => { const box = await connect.boundingBox(); return `${Math.round(box.width)}x${Math.round(box.height)}`; };
       await p.locator("#add-device").click();
-      // The first search says what macOS will ask, in front of the window. The person answers it once.
+      await connect.locator('[data-mode="allow"]').waitFor({ state: "visible", timeout: 5000 });
+      await p.waitForTimeout(300);
+      const first = await size();
+      await connect.locator('[data-mode="allow"]').click();
+      // The first code says what macOS will ask, in front of the window. The person answers it once.
       const asked = p.locator("#permission-window[data-open]");
       await asked.locator(".action-footer button").click();
       await asked.waitFor({ state: "hidden", timeout: 5000 });
-      await connect.locator('[data-mode="allow"]').click();
-      await connect.locator(".shortcut-card").first().waitFor({ state: "visible", timeout: 8000 });
-      assert(await connect.locator(".shortcut-card").count() === 2, "a code comes with two shortcuts");
-      assert(await connect.locator('[data-shortcut="messages"][aria-checked="true"]').count() === 1, "Messages only is chosen until the person picks another");
+      await connect.locator(".step-row:visible").first().waitFor({ state: "visible", timeout: 8000 });
+      assert(await size() === first, "the window keeps its size with the code");
+      await connect.locator(".step-row:visible").first().click();
+      await connect.locator(".shortcut-card:visible").first().waitFor({ state: "visible", timeout: 5000 });
+      assert(await connect.locator(".shortcut-card:visible").count() === 2, "a code comes with two shortcuts");
+      assert(await connect.locator('[data-shortcut="recommended"][aria-checked="true"]:visible').count() === 1, "Recommended is chosen until the person picks another");
+      assert(await size() === first, "the window keeps its size with the permissions");
+      // A choice of the time of Terminal is drawn over the edge of the window, and is still a press inside it.
+      await connect.locator('[data-sensitive="shell"]:visible input').evaluate(node => node.click());
+      await connect.locator('[data-sensitive="shell"]:visible .sensitive-duration').click();
+      await p.locator(".context-menu .menu-item").last().click();
+      await p.waitForTimeout(300);
+      assert(await connect.count() === 1, "choosing a time with the mouse keeps the window open");
+      await p.locator("#add-device-back").click();
+      await connect.locator(".pair-code:visible").waitFor({ state: "visible", timeout: 5000 });
       const result = connect.locator(".pair-result:visible .guide-actions");
       await result.waitFor({ state: "visible", timeout: 15000 });
       await p.waitForTimeout(9000);
@@ -592,6 +608,11 @@ async function run() {
       await back.click();
       await p.locator("#add-device").click();
       await connect.locator('[data-mode="control"]').click();
+      // Any device that was found can be chosen, also one whose code this device does not see.
+      await connect.locator(".found-row:visible").last().click();
+      await connect.locator(".pair-code-field").waitFor({ state: "visible", timeout: 5000 });
+      await p.locator("#add-device-back").click();
+      await connect.locator(".step-row:visible").click();
       await connect.locator("input:visible").first().fill("studio.local");
       await p.keyboard.press("Enter");
       await connect.locator(".pair-code-field").waitFor({ state: "visible", timeout: 5000 });
@@ -606,10 +627,29 @@ async function run() {
       await folded(true);
       await mutual.evaluate(node => node.click());
       await folded(false);
-      assert(await connect.locator('[data-shortcut="recommended"][aria-checked="true"]').count() === 1, "what it gives is the recommended permissions");
+      assert(await connect.locator('.mutual-section [data-shortcut="recommended"][aria-checked="true"]').count() === 1, "what it gives is the recommended permissions");
       await mutual.evaluate(node => node.click());
       await folded(true);
       assert(!await mutual.isChecked(), "the same switch takes the access back");
+      await ctx.close();
+    }
+    // A device that took this one off its list says so once, with the two ways out: pair again, or forget it.
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1040, height: 640 } });
+      const p = await ctx.newPage();
+      attachErrorGuards(p);
+      await p.goto(`${base}/?preview&denied`);
+      await waitForBoot(p);
+      await p.locator('.sidebar [data-view="devices"]').click();
+      await p.locator("#device-list .device-toggle").first().click();
+      const ways = p.locator(".device-pane[data-open] .device-offline button:visible");
+      await ways.first().waitFor({ state: "visible", timeout: 5000 });
+      assert(await ways.count() === 2, `a device that denies this one offers two ways out, got ${await ways.count()}`);
+      await ways.last().click();
+      await p.locator(".confirm-card:visible").waitFor({ state: "visible", timeout: 5000 });
+      await p.keyboard.press("Escape");
+      await ways.first().click();
+      await p.locator(".pair-window .found-row:visible, .pair-window .step-row:visible").first().waitFor({ state: "visible", timeout: 5000 });
       await ctx.close();
     }
     // A device that was paired here before with Messages only is not mutual control. The switch raises it, and off gives that back.
@@ -621,10 +661,12 @@ async function run() {
       await waitForBoot(p);
       await p.locator('.sidebar [data-view="devices"]').click();
       await p.locator("#add-device").click();
+      const connect = p.locator(".pair-window:visible");
+      await connect.locator('[data-mode="control"]').click();
       const asked = p.locator("#permission-window[data-open]");
       await asked.locator(".action-footer button").click();
       await asked.waitFor({ state: "hidden", timeout: 5000 });
-      const connect = p.locator(".pair-window:visible");
+      await connect.locator(".step-row:visible").click();
       await connect.locator("input:visible").first().fill("studio.local");
       await p.keyboard.press("Enter");
       await connect.locator(".pair-code-field").waitFor({ state: "visible", timeout: 5000 });

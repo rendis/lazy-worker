@@ -1,6 +1,7 @@
 import { type RemoteDevice, desktop, type DevicesOverview } from "../bridge/desktop";
-import { h } from "../ui/dom";
-import { infoTip } from "../ui/ui";
+import type { Message } from "../i18n/messages";
+import { fill, h } from "../ui/dom";
+import { actionButton, infoTip } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
 import { type Item, type Row } from "./device-context";
 
@@ -8,6 +9,10 @@ import { type Item, type Row } from "./device-context";
 export type LeavingApi = {
   leavingRow: (item: Item) => Row<Item>;
   forgetRemote: (device: RemoteDevice) => Promise<void>;
+  /** What the question before Forget says goes away. `mutual` is a device that also controls this one. */
+  forgetDetail: (device: RemoteDevice, mutual: boolean) => Message;
+  /** The two ways out of a device that took this one off its list: pair again, or forget it. */
+  deniedActions: (device: RemoteDevice, mutual: () => boolean) => HTMLElement;
 };
 
 export function mountDeviceLeaving(ctx: DevicesContext): LeavingApi {
@@ -29,6 +34,24 @@ export function mountDeviceLeaving(ctx: DevicesContext): LeavingApi {
       host.fail(error);
     }
     await ctx.refresh();
+  }
+
+  // Forgetting ends both ways, so a device that also controls this one is said to stop.
+  function forgetDetail(device: RemoteDevice, mutual: boolean): Message {
+    return device.refusal === "denied" ? mutual ? "forgetConfirmDeniedMutualDetail" : "forgetConfirmDeniedDetail"
+      : device.online === true ? mutual ? "forgetConfirmMutualDetail" : "forgetConfirmDetail"
+      : mutual ? "forgetConfirmOfflineMutualDetail" : "forgetConfirmOfflineDetail";
+  }
+
+  function deniedActions(device: RemoteDevice, mutual: () => boolean): HTMLElement {
+    const again = actionButton({ icon: "link", label: t("devicePairAgain"), onClick: () => ctx.openConnect(again, "control") });
+    const forget = iconButton(t("forgetAccept"), "user-minus", "outlined");
+    forget.button.addEventListener("click", () => {
+      const denied: RemoteDevice = { ...device, refusal: "denied" };
+      confirmAsk(fill(t("forgetConfirm"), { name: device.name }), t("forgetAccept"), () => void forgetRemote(device), () => {},
+        { icon: "user-minus", detail: t(forgetDetail(denied, mutual())) }).open(forget.button);
+    });
+    return h("span", { class: "device-end denied-actions" }, again, forget.root);
   }
 
   /**
@@ -87,5 +110,5 @@ export function mountDeviceLeaving(ctx: DevicesContext): LeavingApi {
     }
     await ctx.refresh();
   }
-  return { leavingRow, forgetRemote };
+  return { leavingRow, forgetRemote, forgetDetail, deniedActions };
 }

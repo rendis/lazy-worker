@@ -47,12 +47,13 @@ export type PermissionsPanel = ReturnType<typeof permissionsPanel>;
 /**
  * The panel. `onChange` gets each new level, one after the other, so the last switch the person moved is the one that
  * stays; `onMessages` also runs when the person picks Messages only, which ends Files and Terminal. `question` says what
- * to ask before a level applies. With `fold`, only the shortcuts show and the list opens under them. `sensitive` is the
- * group of Files and Terminal.
+ * to ask before a level applies. With `fold`, only the shortcuts show and the list opens under them. With `onList`, the
+ * list is a screen of its own (`list`) that a row of the panel leads to. `sensitive` is the group of Files and Terminal.
  */
 export function permissionsPanel(t: (key: Message) => string, options: {
   title?: Message;
   fold?: boolean;
+  onList?(): void;
   sensitive: HTMLElement;
   onChange(level: AccessLevel): Promise<void> | void;
   onMessages(): Promise<void> | void;
@@ -66,7 +67,8 @@ export function permissionsPanel(t: (key: Message) => string, options: {
   /** What waits for the answer of the question. */
   let waiting: { level: AccessLevel; messages: boolean } | undefined;
 
-  const title = options.title && h("h3");
+  // A screen of its own has the title in its window.
+  const title = options.title && !options.onList && h("h3");
   const note = h("p", { class: "setting-note" });
   const cards = shortcuts.map(item => {
     const name = h("span");
@@ -103,11 +105,15 @@ export function permissionsPanel(t: (key: Message) => string, options: {
   const count = h("span", { class: "setting-note" });
   const canWords = h("span");
   const foldName = h("strong");
-  const list: Child[] = [h("div", { class: "permission-list" }, ...rows.map(({ root }) => root)), reverse, options.sensitive];
+  const each = h("div", { class: "permission-list" }, ...rows.map(({ root }) => root));
+  const list: Child[] = [each, reverse, options.sensitive];
+  const others = options.onList && settingRow({ as: "button", icon: "sliders-horizontal", label: foldName, note: count, control: icon("chevron-right"), class: "step-row" });
+  others?.addEventListener("click", () => options.onList?.());
+  const listScreen = others && h("section", { class: "permissions-panel" }, each, reverse);
   const fold = options.fold ? disclosure({ label: [h("span", { class: "permission-fold-words" }, foldName, count)] }, ...list) : undefined;
   const root = h("section", { class: "permissions-panel" },
     h("div", { class: "permissions-head" }, title, note), group,
-    ...(fold ? [h("div", { class: "permission-fold" }, fold.trigger, fold.root)] : [h("div", { class: "permissions-count" }, canWords, count), ...list]));
+    ...(others ? [options.sensitive, others] : fold ? [h("div", { class: "permission-fold" }, fold.trigger, fold.root)] : [h("div", { class: "permissions-count" }, canWords, count), ...list]));
 
   const question = h("span");
   const questionDetail = h("span");
@@ -168,7 +174,7 @@ export function permissionsPanel(t: (key: Message) => string, options: {
     const on = new Set(grantedBy(level, offered));
     const chosen = shortcutOf(level, recommended, sensitive);
     if (title && options.title) setText(title, t(options.title));
-    setText(note, t(fold ? "permsFoldNote" : "permsNote"));
+    setText(note, t(fold || others ? "permsFoldNote" : "permsNote"));
     setAttribute(group, "aria-label", t(options.title ?? "permsHere"));
     for (const item of cards) {
       setText(item.nameNode, t(item.name));
@@ -196,6 +202,8 @@ export function permissionsPanel(t: (key: Message) => string, options: {
 
   return {
     root,
+    /** The screen with every permission, when the panel has `onList`. */
+    list: listScreen,
     /** Shows what the app holds now, unless a change of the person is still on its way or waits for an answer. */
     update(next: PermissionsState): void {
       latest = next;

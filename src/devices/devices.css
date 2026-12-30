@@ -77,10 +77,8 @@
 .device-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; max-width: 100%; }
 .device-line > .name-tip { flex: 0 1 auto; cursor: pointer; }
 .device-sub { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--secondary); font-size: 13px; font-weight: 500; }
-/* Why a device does not let this one in, and what to do: a line of the card, never only a tip. */
-.device-head > .device-why { grid-column: 1 / -1; }
-.device-why { color: var(--pending-color); font-size: 12.5px; font-weight: 560; line-height: 1.35; }
-.device-why[hidden] { display: none; }
+/* The toggle covers the card, and these two sit above it. */
+.denied-actions { position: relative; z-index: 2; }
 .device-card-end { display: flex; align-items: center; gap: 8px; }
 .device-card-end:empty { display: none; }
 /* A name takes one line. A tip shows all of it when it is cut. */
@@ -185,7 +183,6 @@
 .section-summary { margin-inline-start: auto; color: var(--secondary); font-size: 13.5px; font-weight: 620; white-space: nowrap; }
 /* An offline device keeps its view: one notice says why, with Try again, above the tabs. */
 .device-offline { margin-block-end: var(--space-m); }
-.pair-step:has(> .device-subhead) > :not(.device-subhead) { margin-inline-start: 28px; }
 
 /* The tabs of a device are plain text over a hairline, with a line under the selected one: no capsule in a pane. The
    panel under them takes the height that is left and scrolls inside itself. */
@@ -370,45 +367,62 @@ button.controller-row:hover { background: var(--track); }
 
 /* A device row asks before it forgets. Its own buttons sit above the toggle that covers the row. */
 .device-head [hidden], .pair-window [hidden] { display: none; }
-/* The window that connects a device: who controls whom, then one half for each answer. */
-.connect-half { min-width: 0; }
-.connect-modes { display: grid; margin: 0 0 14px; }
-.connect-note { margin: -4px 0 14px; }
-.pair-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: min(640px, 100%); transition: width var(--motion-fast) ease; }
-/* While a code waits, the window is wide enough for two columns: the code and its facts, and what the new device may do. */
-.pair-window:has(.pair-open:not([hidden])) { width: min(900px, 100%); }
-.pair-open { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 0; align-items: stretch; }
-/* A hairline splits the columns; each starts at the same top and keeps one left edge for everything in it. */
-.pair-code-side { min-width: 0; padding-inline-end: 24px; border-inline-end: 1px solid var(--hairline); }
-.pair-choices-side { min-width: 0; padding-inline-start: 24px; }
-.pair-open .sensitive-group { padding-block: 10px 0; }
+/* The window that connects a device: who controls whom, then the screens of each answer. It keeps one size in all of them:
+   what does not fit scrolls inside, so nothing grows or shrinks around the person. */
+.pair-window { grid-template-rows: auto minmax(0, 1fr); gap: 16px; width: min(560px, 100%); height: min(520px, 100%); padding: 18px 22px 20px; }
+.connect-half, .pair-open { min-width: 0; height: 100%; }
+.connect-half > .pair-step { min-height: 100%; }
+.connect-start { display: grid; align-content: center; gap: 14px; height: 100%; }
+.connect-start > p { margin: 6px 2px 0; }
+.setting-row.connect-answer {
+  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  gap: 18px;
+  width: 100%;
+  min-height: 104px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.setting-row.connect-answer:hover { border-color: var(--secondary); background: var(--glass); }
+.setting-row.connect-answer > .lucide:first-child { width: 24px; height: 24px; color: var(--text); }
+.connect-answer .setting-label { font-weight: 560; }
+/* A row that leads to another screen of the window. */
+.setting-row.step-row { width: 100%; min-height: 60px; padding: 12px 8px; border: solid var(--hairline); border-width: 1px 0 0; background: transparent; color: var(--text); text-align: start; cursor: pointer; }
+.setting-row.step-row:hover { background: var(--glass); }
+/* The devices scroll between their heading and the way to type an address, which both stay in sight. */
+.pair-step:has(> .device-rows) { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100%; }
+.pair-step > .device-rows { min-height: 0; overflow: hidden auto; }
+.pair-window .device-rows { margin: 0; padding: 0; }
+.pair-window .device-subhead { padding-inline: 8px 2px; }
+.pair-window .device-rows > :last-child { border-bottom: 0; }
+.pair-code-screen { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
+.pair-window .permissions-panel { gap: 18px; }
+.pair-window .permission-list { border-top: 0; }
 /* The code stays centred; its copy button sits just after it, in the third column. */
-.pair-code-line { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; width: 100%; }
+.pair-code-line { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; width: 100%; }
 .pair-code-line > .pair-code { grid-column: 2; }
 .pair-code-line > :last-child { grid-column: 3; justify-self: start; }
 .pair-code-line[hidden] { display: none; }
-.pair-open .pair-code-box { padding-top: 0; }
-.pair-open .pair-code { font-size: 34px; letter-spacing: .08em; }
-/* In the narrow column each fact puts its name over its value, so a long name (Spanish) never squeezes the address. */
-.pair-open .pair-facts { grid-template-columns: minmax(0, 1fr); }
-.pair-open .pair-facts dt, .pair-open .pair-facts dd { min-height: 0; font-size: 13px; }
-.pair-open .pair-facts dt { padding: 7px 2px 0; border-bottom: 0; font-size: 12px; }
-.pair-open .pair-facts dd { padding: 1px 2px 7px; }
-.pair-open .permissions-panel { gap: 9px; }
-.pair-open .may-row { min-height: 33px; }
-@media (max-width: 1100px) {
-  .pair-open .pair-code-side { padding-inline-end: 14px; }
-  .pair-open .pair-choices-side { padding-inline-start: 14px; }
-  .pair-open .pair-code { font-size: 28px; }
-  .pair-open .permission-list { grid-template-columns: minmax(0, 1fr); }
-}
 .pair-window header #add-device-back { margin-inline-start: 0; }
-.pair-body { min-height: 0; overflow: hidden auto; padding-inline-end: 4px; }
+/* The scroll bar always keeps its place, beside the content, so nothing moves when it comes. The room at each side is for the rings. */
+.pair-body { min-height: 0; overflow: hidden scroll; margin-inline: -4px calc(-4px - var(--scrollbar)); padding-inline: 4px; }
 .pair-form .setting-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
 .pair-form .setting-row > .field:not(.pair-field) { grid-column: 2; width: 100%; }
 .pair-window .collapse .setting-note, .pair-hint { padding: 8px 2px; }
 .pair-hint { margin: 0; }
-.pair-window .sensitive-group { padding-block: 10px 4px; }
+.pair-window .sensitive-group { padding-block: 4px; }
+/* In the narrow window the time goes under the words, so they never wrap again when it comes. */
+.pair-window .sensitive-row { grid-template-columns: 20px minmax(0, 1fr) auto; padding-block: 12px; }
+.pair-window .sensitive-row > .switch { grid-area: 1 / 3; }
+.pair-window .sensitive-slide { grid-area: 2 / 2; grid-template: 0fr / auto; justify-content: start; transform: none; transition-property: grid-template-rows, opacity; }
+.pair-window .sensitive-slide[data-open] { grid-template-rows: 1fr; }
+.pair-window .sensitive-slide > * { min-height: 0; }
+.pair-window .sensitive-duration { margin-top: 8px; }
 
 /* What a device may do here: two shortcuts side by side, then every permission in two columns, one line each. The page of
    a device and the pairing window share it. */
@@ -509,15 +523,7 @@ button.controller-row:hover { background: var(--track); }
 .found-row { width: 100%; border-inline: 0; border-top: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .found-row:hover { background: var(--glass); }
 /* The list clips at its edge, so its rows keep the room for the wash inside. */
-.device-row:is(.found-row, .found-info) { padding-inline: 8px; }
-/* The row that shows the devices without an open pairing window reads quieter than a device. */
-.found-others { min-height: 40px; color: var(--secondary); font-size: 13.5px; font-weight: 600; }
-.found-others > span { flex: 1; }
-/* The other devices show three and a half rows at most and scroll inside them, so a busy network cannot stretch the window. The half row shows that the list scrolls. */
-/* A device that cannot pair is information only, so its row has no hover and no chevron. */
-.found-info .device-kind.lucide, .found-info .device-row-text strong { color: var(--secondary); }
-.found-others-rows { max-height: calc(3.5 * 53px); overflow: hidden auto; overscroll-behavior: contain; }
-.found-others > .lucide:first-child { flex: none; width: 16px; height: 16px; margin-inline: 2px; }
+.device-row.found-row { min-height: 60px; padding-inline: 8px; }
 .found-row:focus-visible { --focus-offset: -2px; }
 .pair-field { width: 250px; }
 .found-pairing { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--online); font-weight: 600; white-space: nowrap; opacity: 0; transition: opacity var(--selection-duration) ease; }
@@ -531,6 +537,8 @@ button.controller-row:hover { background: var(--track); }
   display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: 250px; min-height: 36px;
   padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--secondary); font-weight: 600;
 }
+/* Its tip opens above, so it never covers the code. */
+.pair-account-fixed[data-tip]::after { top: auto; bottom: calc(100% + 6px); }
 .pair-account-fixed[hidden] { display: none; }
 .pair-account-fixed .lucide { flex: none; width: 15px; height: 15px; }
 .pair-account-name { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
@@ -538,7 +546,9 @@ button.controller-row:hover { background: var(--track); }
 .pair-code-field { width: 9.5ch; height: 40px; font-size: 22px; font-weight: 650; letter-spacing: .12em; text-align: center; }
 .icon-button[aria-busy="true"] .lucide { animation: spin 1s linear infinite; }
 
-.pair-code-box { display: grid; justify-items: center; gap: 6px; padding: 16px 0 14px; border-bottom: 1px solid var(--hairline); text-align: center; }
+.pair-code-box { display: grid; align-content: center; justify-items: center; gap: 12px; padding: 8px 28px 20px; text-align: center; }
+.pair-code-box p { margin: 0; line-height: 1.45; }
+.pair-facts-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; font-variant-numeric: tabular-nums; }
 .pair-code {
   font-size: 46px;
   font-weight: 700;
@@ -548,7 +558,7 @@ button.controller-row:hover { background: var(--track); }
   user-select: text;
   cursor: text;
 }
-.pair-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0; }
+.pair-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 18px 0 0; }
 .pair-facts dt, .pair-facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; margin: 0; padding: 8px 2px; border-bottom: 1px solid var(--hairline); font-size: 14px; }
 .pair-facts dt { padding-inline-end: 24px; color: var(--secondary); font-weight: 620; }
 .pair-facts dd { font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
