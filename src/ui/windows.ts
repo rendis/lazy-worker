@@ -132,6 +132,9 @@ export function mountWindow(shell: HTMLElement, closeButton: HTMLElement | undef
   return api;
 }
 
+/** Whether a window is open now. */
+export const anyWindowOpen = (): boolean => stack.length > 0;
+
 /** Closes every open window, the top one first, through the same path as its close button, so its cleanup runs. */
 export function closeWindows(): void {
   for (const entry of [...stack].reverse()) entry.leave();

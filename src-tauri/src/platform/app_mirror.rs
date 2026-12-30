@@ -169,6 +169,14 @@ pub trait AppMirror: Send + Sync {
     fn runs_commands(&self, bundle_id: &str) -> bool;
     /// Where the programs behind mirrors keep their diagnostic lines (a file in the private folder of the app).
     fn keep_log(&self, _path: std::path::PathBuf) {}
+    /// How many displays of earlier versions the system still keeps. Reading it never asks the person for anything.
+    fn old_displays(&self) -> Result<usize, Code> {
+        Ok(0)
+    }
+    /// Takes those out with one administrator prompt, and is `Ok` only when the system keeps none.
+    fn forget_old_displays(&self) -> Result<(), Code> {
+        Ok(())
+    }
     /// What the system shows on the icon of each open application (the count of what waits there), by bundle id.
     /// It never asks for a permission: without one there is none.
     fn badges(&self) -> std::collections::HashMap<String, String>;

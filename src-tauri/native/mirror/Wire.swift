@@ -18,12 +18,19 @@ final class Wire {
     private let lock = NSLock()
     private var handler: ((Kind, Data) -> Void)?
     private var queued = 0
+    private var pulsed = false
     private var terminate: DispatchSourceSignal?
 
     /// The bytes that wait to be written: more than a moment's worth means the other end is slower than the picture.
     var backlog: Int {
         lock.lock(); defer { lock.unlock() }
         return queued
+    }
+
+    /// Whether a pulse arrived since the last time this was asked.
+    func heardPulse() -> Bool {
+        lock.lock(); defer { pulsed = false; lock.unlock() }
+        return pulsed
     }
 
     /// The other end left or the app asked this program to end: it puts things back (`onCleanup`) and ends.
@@ -150,7 +157,7 @@ final class Wire {
             guard let body = readExact(length) else { fail("input ended inside a frame") }
             // A kind that a later version added is read and dropped, so two versions still work together.
             guard let kind else { continue }
-            lock.lock(); let handler = handler; lock.unlock()
+            lock.lock(); let handler = handler; if kind == .pulse { pulsed = true }; lock.unlock()
             handler?(kind, body)
         }
     }

@@ -123,6 +123,15 @@ pub(super) async fn run(
             .map_err(crate::journal::because("workerUnavailable"))?;
             json(status)
         }
+        Request::GetOldDisplays => {
+            let system = app.state::<crate::platform::System>().app_mirror.clone();
+            return json(tauri::async_runtime::spawn_blocking(move || system.old_displays()).await.map_err(crate::journal::because("workerUnavailable"))??);
+        }
+        Request::ForgetOldDisplays => {
+            let system = app.state::<crate::platform::System>().app_mirror.clone();
+            tauri::async_runtime::spawn_blocking(move || system.forget_old_displays()).await.map_err(crate::journal::because("workerUnavailable"))??;
+            Ok(Value::Null)
+        }
         request @ (Request::UseApplication { .. }
         | Request::GetAppMirrors
         | Request::EndAppMirror { .. }

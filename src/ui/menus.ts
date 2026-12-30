@@ -306,7 +306,8 @@ export function openContextMenu(options: {
   }
   panel.replaceChildren(...menuRows(options.choices, { close, fail: options.fail, refreshIcons: options.refreshIcons, rows }));
   panel.addEventListener("keydown", keys);
-  (options.from.closest(".workspace") ?? document.body).append(panel);
+  // Inside the window that opened it, as `confirmCard`: outside, a press on a choice is a press outside that window and closes it.
+  (options.from.closest(".log-overlay, .workspace") ?? document.body).append(panel);
   shown = { panel, from: options.from, close };
   drawIcons();
   options.refreshIcons?.();

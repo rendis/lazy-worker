@@ -68,7 +68,7 @@ In the app, **Help → Lazy Worker on Windows** tells how to use it there, and *
 It feels the same as controlling another Mac. The difference is who connects: the Windows device opens the link to the Mac and keeps it open. So remote access is turned on at the Mac, and nothing is turned on at Windows.
 
 1. On the Mac, open **Devices → This device → Access** and select **Turn on remote access**. If you skip it, **Connect a device** offers it.
-2. On Windows, open **Devices**, select **Connect a device** and choose **Let another control this one**. It shows a code, and you choose what the Mac may do.
+2. On Windows, open **Devices**, select **Connect a device** and choose **Let another control this one**. It shows a code, and beside it **What it may do here**, to change what the Mac may do.
 3. On the Mac, select **Connect a device**, choose the Windows device and type the code. Both must be on the same network this first time.
 
 It works while Lazy Worker is open on Windows and the Mac is within reach, and it comes back by itself after a cut. If you turn off remote access on the Mac, the Windows device goes offline; its page on the Mac says so, with a button to turn it on again. In the app, **Help → Control a Windows device** has the same steps with pictures.
@@ -253,7 +253,7 @@ To keep something from one computer, open **Devices** on the hub, open the compu
 - A provider server that you add later goes to every computer too, unless you keep it from one.
 - A provider key never leaves the hub. The other computer only sends its requests through the connection.
 - Only the hub changes what it shares. The other computer cannot turn these choices on or off.
-- The hub needs **Lend me its internet and providers** on at the other computer, in the permissions of this one (**Recommended** turns it on). When the person there takes that away, the connections end at once.
+- The other computer has nothing to turn on: it uses what the hub lends, or not, in **AI apps**. Only a computer that leaves the hub nothing but the mailbox (**Messages only**) gets nothing from it. When the person there changes to that, the connections end at once.
 
 - Each use shows in the security log of the hub. The other computer logs a connection that it could not hand over.
 
@@ -263,7 +263,7 @@ The hub also passes on what the other computers it controls have on. For example
 
 - The hub opens every connection, to the laptop and to the iMac. Neither of them connects to the hub or to the other one.
 - The provider key stays on the iMac. The model names come from the iMac.
-- The hub needs a permission on both computers, in **Its permissions here** of each one: **Use my internet** or **Use my providers** on the iMac, for what it takes from there, and **Lend me its internet and providers** on the laptop. When the iMac turns its permission off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another device ended**.
+- The hub needs **Use my internet** or **Use my providers** in **Its permissions here** of the iMac, for what it takes from there. The laptop has nothing to turn on. When the iMac turns its permission off for the hub, or turns its server off, the laptop's connections to it end, and the security log of the hub says **A bridge to another device ended**.
 - To keep it from one computer, open **Its permissions here** on the hub, open the list one by one, and turn its switch off. Each server of another computer shows there with **From iMac, through this device**.
 - A computer never gets its own servers back through the hub.
 
@@ -409,13 +409,13 @@ If remote access is off when you choose **Let another control this one**, the wi
 
 ### Pair a device
 
-Pairing links two devices with a code that works once. **Connect a device** asks what you want: **Control another device**, or **Let another control this one**. Start on the device you want to control.
+Pairing links two devices with a code that works once. **Connect a device** asks what you want: **Control another device**, or **Let another control this one**. Each answer opens its own screen, with a button to go back. Start on the device you want to control.
 
-1. On that device, open **Devices**, select **Connect a device** and choose **Let another control this one**. For 10 minutes it shows a 6-digit code, with a button beside it that copies it in one click, the user name to enter, and the address to reach it.
-2. Beside the code, **What it may do here** has two shortcuts. **Messages only** is for someone else's device: the mailbox and nothing else. It is chosen until you pick the other. **Recommended** is for a device of yours: everything except reading meetings, apps in a window, Files and Terminal. **Change one by one** opens every permission with its switch, and **Files** and **Terminal** under **Sensitive**, which no shortcut turns on. You can change it while the code waits, and only you, here, choose it: the other device never does. The device that pairs gets your last choice: the permissions at once, and Files and Terminal from this device right after the pairing worked.
-3. On the other device, open **Devices** and select **Connect a device**. It opens on **Control another device**.
-4. Choose the device in the list. The list shows the devices with an open pairing window first. Other devices on the network that have Remote Login on wait behind **Show 3 other devices**. They are shown for information only and cannot be chosen until they open their pairing window. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
-5. On the same network, a device with an open pairing window shows **Pairing open**, and its user name fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
+1. On that device, open **Devices**, select **Connect a device** and choose **Let another control this one**. For 10 minutes it shows a 6-digit code, with a button beside it that copies it in one click. Under it are the account and the address of this device, to enter there if the other one does not find it.
+2. Beside the code, **What it may do here** has everything the new device gets, with two shortcuts. **Recommended** is for a device of yours: everything except reading meetings, apps in a window, Files and Terminal. It is chosen until you pick the other. **Messages only** is for someone else's device: the mailbox and nothing else. Under them is every permission with its switch, and **Files** and **Terminal** under **Sensitive**, which you turn on yourself. You can change it while the code waits, and only you, here, choose it: the other device never does. The device that pairs gets your last choice: the permissions at once, and Files and Terminal from this device right after the pairing worked.
+3. On the other device, open **Devices**, select **Connect a device** and choose **Control another device**.
+4. Choose the device in the list. The ones that show a code come first, marked **Shows a code**. The others on the network that have Remote Login on come after them, and you can choose them too: a device may show its code without this one seeing it. If the device is not there, select **Enter an address**. Use this for a device on a VPN such as Tailscale, for example `studio.local` or `100.64.0.5`. Add `:port` if the port is not 22.
+5. On the same network, the user name of a device that shows a code fills in by itself. Over a VPN or with an address you typed, enter the user name. Then enter the code. Pairing starts when you type the last digit. **Pair** is there too, for a code that you pasted before the user name.
 
 The code is not sent over the network. Three wrong codes close the window, and a code works once. If a code does not match, the window says so and that the device accepts 3 tries per code, then it needs a new one. When the pairing is done, the result stays open until you close it with **Done**. On the device that showed the code it offers **Adjust what it may do**, which opens the page of the new device. Close the pairing window with **Close pairing** if you change your mind.
 
@@ -446,7 +446,6 @@ A shortcut only turns these switches on or off, and you can change any of them:
 - **Use my internet** and **Use my providers**: use the Shared internet of this device, and its AI servers with their models (the key stays here). For a device that you also control it is the same permission as in **What you lend it**: off in one place is off in the other.
 - **Read my meetings**: read the meetings saved here.
 - **Use apps in a window**: use an app of this device in a window, so it sees it, clicks, and types in it, and can do whatever that app can. A terminal app is used that way only while **Terminal** is also on for that device. Turning it on turns **Open apps** on too, because it needs the list.
-- **Lend me its internet and providers**, on its own line: the other way around. That device shares its own Shared internet and AI servers with this one, as a hub.
 
 When a change takes something away, what used it ends at once: a link to Shared internet or an AI server, the hub's connections, the device's schedules, or what waits in its mailbox. It asks first when the mailbox still holds something.
 
@@ -507,6 +506,8 @@ A terminal runs commands on the other device, so its **Use here** is off until *
 The device that shares needs two macOS permissions: **Screen Recording** and **Accessibility**. The person there allows them in **Devices**, **This device**, **Access**, on the **Use applications** row. Lazy Worker explains each one before macOS asks. Until then, **Use here** says which permission is missing and on which device. It needs macOS 12.3 or later there.
 
 **Prioritize smoothness when using applications** pauses AirDrop, Handoff, and Universal Control while such a window is open, and brings them back when it closes. Their radio interrupts Wi-Fi for an instant about twice a second, which shows as small pauses. It is off by default, it works when both devices have it on, and macOS asks for an administrator password the first time on each one. On the device that shares, its switch is in **Devices**, **This device**, **Access**.
+
+If a Mac that shares its applications freezes when you connect a monitor, update Lazy Worker on it and open it. Earlier versions left a display in macOS for each application they shared, and neither a restart nor removing Lazy Worker takes them out. When there are enough of them to freeze the Mac, a window offers the repair: select **Repair** and type the password of an administrator. It takes out only displays of Lazy Worker that are not connected; yours stay as they are.
 
 **On Ubuntu**, a few things are different:
 
@@ -644,7 +645,7 @@ The log keeps security events apart from the rest: pairing, removing a device, T
 - **“That device has a different identity than before.”** Stop. Lazy Worker saved the identity of the device when you paired. A different one can mean another device is pretending. Check the address. Check that the device was not reset. Do not continue until you are sure. Then forget the device and pair again.
 - **macOS asks to find devices on the local network.** Allow it. Lazy Worker needs it to list the devices on this network. Without it, use **Enter an address**.
 - **Cannot reach the device.** Check that the device is on and awake. Check that your firewall and your VPN let port 22 through. Lazy Worker accepts connections only from private networks, link-local addresses, and the Tailscale range. When both devices use Tailscale, Lazy Worker learns the Tailscale address of the device while it reaches the device, and tries that address when the two devices are on different networks. If the device signs in to Tailscale again, its Tailscale address can change: put the two devices on the same network once, so Lazy Worker learns the new one.
-- **A device says “Removed this device”.** Someone removed this device on that device. The device closes and cannot open. Forget it here, which is done at once, or pair again.
+- **A device says “Removed this device”.** Someone removed this device on that device, or its data was deleted. It stays in the list, and cannot open, until you decide: **Pair again** opens **Control another device**, and the button beside it forgets it at once. A device whose Lazy Worker data was deleted pairs as a new one, so forget the old one after that.
 - **A device says “Remote access off there”.** That device is on the network, but its remote access is off. The device closes until it is on again. Turn it on there.
 - **That device shows no code now.** On it, open **Connect a device**, choose **Let another control this one**, and try again within 10 minutes.
 
@@ -656,7 +657,7 @@ Devices lets other devices act on yours, so it is built to be safe by default.
 
 - Nothing is reachable until you turn on remote access.
 - Lazy Worker sets SSH to accept keys only.
-- A new device gets **Messages only**, the mailbox and nothing else, until you pick something else. **Files** and **Terminal** are never part of a shortcut.
+- A new device gets **Recommended** unless you pick **Messages only** or change its permissions one by one before it pairs. **Files** and **Terminal** are never part of a shortcut.
 - **Mutual control** is off until the person at the device that gives the access turns it on there. It works only right after a code that matched, the other device proves who it is again before it is let in, and the permissions are always chosen at the device that gives them.
 - A device never gets something that a later version adds until you turn it on, unless it says **All of them, and any added later**.
 - Lazy Worker checks each request again, on the device that receives it, against the permissions it has at that moment. Removing a device works at once.

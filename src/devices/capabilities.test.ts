@@ -44,15 +44,23 @@ test("the count leaves out what that device lends to this one", () => {
 });
 
 test("changing one permission of a level that is no list starts from what it gives now", () => {
-  assert.deepEqual(withCapability(paired, "awake", true, offered), custom("awake", "mailbox"));
+  assert.deepEqual(withCapability(paired, "awake", true, offered), custom("awake", "hub", "mailbox"));
   assert.deepEqual(withCapability(full, "meetings", false, offered), custom(...offered.filter(id => id !== "meetings")));
   // What this device does not offer is never written.
   assert.deepEqual(grantedBy(custom("screen", "mailbox"), ["mailbox"]), ["mailbox"]);
 });
 
 test("using an application takes the list of them, and taking the list ends using them", () => {
-  assert.deepEqual(withCapability(paired, "useApplications", true, offered), custom("applications", "mailbox", "useApplications"));
+  assert.deepEqual(withCapability(paired, "useApplications", true, offered), custom("hub", "applications", "mailbox", "useApplications"));
   assert.deepEqual(withCapability(custom("applications", "useApplications"), "applications", false, offered), custom());
+});
+
+test("what that device may offer comes with any permission but the mailbox, and goes with the last one", () => {
+  assert.deepEqual(withCapability(custom("tools", "mailbox"), "awake", true, offered), custom("tools", "awake", "hub", "mailbox"));
+  assert.deepEqual(withCapability(custom("tools", "hub", "mailbox"), "tools", false, offered), custom("mailbox"));
+  assert.equal(shortcutOf(withCapability(custom("tools", "hub", "mailbox"), "tools", false, offered), recommended), "messages");
+  // A device that offers no such thing never has it written.
+  assert.deepEqual(withCapability(paired, "awake", true, ["awake", "mailbox"]), custom("awake", "mailbox"));
 });
 
 test("adding Screen grants nothing else", () => {

@@ -2,6 +2,7 @@
 //
 //   mirror status                              one JSON line: permissions and support, no prompt
 //   mirror badges                              one JSON line: the Dock label of each open application, by bundle id
+//   mirror displays                            one JSON line: the UUIDs of the displays that macOS still keeps and no version makes again
 //   mirror request screenRecording|accessibility   asks macOS for that permission, then prints the status
 //   mirror host --bundle <id> [--size WxH]     captures the app and applies input; frames over stdin and stdout.
 //                                              With --automatic yes it leaves an app that the person here uses now
@@ -132,18 +133,24 @@ func runHost(bundle: String, path: String?, size: (Int, Int), automatic: Bool) {
                 onCleanup { made.letGo() }
                 try await made.captureDisplay()
             } else {
-                // Each program gives its displays an identity of their own, so two applications shown at once are two displays.
-                let serial = (UInt32(truncatingIfNeeded: getpid()) & 0x3fff_ffff) << 1
-                var screen = VirtualScreen(width: size.0, height: size.1, serial: serial | 1)
+                // One host per process. Keep the lock through window restoration and process exit.
+                let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                            appropriateFor: nil, create: true)
+                    .appendingPathComponent("com.rendis.lazyworker.mirror-slots", isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                let pair = directory.path.withCString { LWReserveHostDisplays($0) }
+                guard pair.fd >= 0 else { fail("no available virtual display pair") }
+                var screen = try await VirtualScreen.make(width: size.0, height: size.1, serial: pair.primary)
                 guard screen != nil else { fail("no virtual display") }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
                 var online: UInt32 = 0
-                CGGetOnlineDisplayList(0, nil, &online)
+                guard CGGetOnlineDisplayList(0, nil, &online) == .success, online > 0 else { fail("cannot count displays") }
                 if online == 1 {
                     // A device with no screen: the first display takes the place of the main one, with the Spaces
                     // that were there, and the app gets a second one with a Space of its own.
                     made.screens.append(screen!)
-                    guard let second = VirtualScreen(width: size.0, height: size.1, serial: serial + 2) else { fail("no second virtual display") }
+                    guard let second = try await VirtualScreen.make(width: size.0, height: size.1, serial: pair.desk) else { fail("no second virtual display") }
                     screen = second
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     note("no screen here, a desk display was made")
@@ -207,7 +214,7 @@ func runView(title: String?, waiting: String?, spanish: Bool, closeAfter: Int, p
 
 func usage() -> Never {
     fail("""
-    usage: mirror status | mirror badges | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] [--automatic yes] | mirror view [--title <text>] [--waiting <text>] [--language en|es] [--close-after <minutes>] [--place <file>] [--quiet yes]
+    usage: mirror status | mirror badges | mirror displays | mirror request screenRecording|accessibility | mirror host --bundle <bundle id> [--path <absolute path>] [--size WxH] [--automatic yes] | mirror view [--title <text>] [--waiting <text>] [--language en|es] [--close-after <minutes>] [--place <file>] [--quiet yes]
     """, code: 2)
 }
 
@@ -221,6 +228,12 @@ case "badges":
     // The Dock may not answer: the read ends by itself, and the list goes without labels.
     alarm(3)
     let json = try! JSONSerialization.data(withJSONObject: dockBadges(), options: [.sortedKeys])
+    FileHandle.standardOutput.write(json + Data("\n".utf8))
+case "displays":
+    // 191 old displays take 4 s, and more while every app asks at once. The read still ends by itself.
+    alarm(60)
+    guard let online = onlineDisplays() else { fail("cannot read the displays") }
+    let json = try! JSONSerialization.data(withJSONObject: oldDisplays(in: displayProfiles, registered: registeredDisplays(), online: online))
     FileHandle.standardOutput.write(json + Data("\n".utf8))
 case "request":
     guard CommandLine.arguments.count == 3 else { usage() }

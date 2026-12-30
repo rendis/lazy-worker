@@ -1,8 +1,8 @@
 import { type DiscoveredDevice, desktop } from "../bridge/desktop";
 import { type Message } from "../i18n/messages";
-import { note, h, disclosure, icon, collapse, setCollapse, fill, setText, setAttribute } from "../ui/dom";
-import { fadeText, focusShown, only, setHidden } from "../ui/motion";
-import { textField, settingRow as settingRowOf, infoTip, tip, actionButton, emptyState, segments } from "../ui/ui";
+import { note, h, icon, fill, setText, setAttribute } from "../ui/dom";
+import { fadeText, focusShown, hideNow, only, setHidden } from "../ui/motion";
+import { textField, settingRow as settingRowOf, infoTip, tip, actionButton, emptyState } from "../ui/ui";
 import { askKnown, rememberExplained, wasExplained } from "../ui/permission";
 import { mountWindow } from "../ui/windows";
 import { resultPanel, connectVisual } from "../ui/success";
@@ -24,7 +24,7 @@ const pairErrors: Record<string, Message> = {
 const stopErrors = new Set(["pairingHostMismatch", "sshHostKeyChanged"]);
 type Found = DiscoveredDevice & { id: string };
 type Chosen = { name: string; host: string; port: number; pairing: DiscoveredDevice["pairing"] };
-type AddStep = "client" | "choose" | "access" | "pair" | "done";
+type AddStep = "client" | "choose" | "address" | "access" | "pair" | "done";
 /** The two halves of the window: this device controls another one, or another one controls this one. */
 type Mode = "control" | "allow";
 /** What this part gives the others (the type is written out so the parts do not depend on each other's inferred types). */
@@ -35,9 +35,9 @@ export type ConnectApi = {
   renderAddress: () => void;
   renderPairForm: () => void;
   addOverlay: AppWindow;
-  /** Opens Connect a device from `trigger`, on one of its halves. A code that waits here always shows. */
+  /** Opens Connect a device from `trigger`: on its question, or on one of its halves. A code that waits here always shows. */
   openConnect: (trigger: HTMLElement, mode?: Mode) => void;
-  /** Draws what the two halves share: the choice between them and the buttons of the title bar. */
+  /** Draws what the screens share: which one shows, its title, and the buttons of the title bar. */
   renderConnect: () => void;
 };
 
@@ -45,10 +45,12 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const { iconButton, t, bindTip, host, list, bind, overlayRow, kindIcon, oneLine, setOpen, filtered, addButton } = ctx;
 
 
-  // ---- Connect a device: who controls whom, then one half of the window for each answer ----
+  // ---- Connect a device: who controls whom, then the screens of each answer. The window has one size per kind of screen
+  // (`sizeOf`) and moves from one to the other. Nothing inside a screen changes it ----
   // ---- Control another device: choose a device on this network or type its address, then pair with its code ----
   const addWindow = document.getElementById("add-device-window")!;
   const addBody = document.getElementById("add-device-body")!;
+  const addTitle = document.getElementById("add-device-title")!;
   const addBack = document.getElementById("add-device-back") as HTMLButtonElement;
   const addClose = document.getElementById("add-device-close") as HTMLButtonElement;
   let found: Found[] = [];
@@ -57,6 +59,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   let scanSequence = 0;
   let selected: Chosen | undefined;
   let step: AddStep = "choose";
+  /** The device came from a typed address, so going back leads to that field, with its text. */
+  let typed = false;
   /** The search that repeats while the list shows, so a pairing window that opens later is found. */
   let rescanTimer: number | undefined;
   const rescanEvery = 3000;
@@ -72,20 +76,6 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const foundRows = h("div", { class: "device-rows" });
   const foundSignature = (device: Found): string => JSON.stringify([host.language(), device.name, device.host, device.port]);
   const foundList = list<Found>(foundRows, foundSignature, foundRow);
-  // A device without an open pairing window is only an SSH server on the network. It waits behind a count,
-  // so the list shows first the devices that want to pair.
-  let showOthers = false;
-  const otherRows = h("div", { class: "device-rows found-others-rows" });
-  const otherList = list<Found>(otherRows, foundSignature, otherRow);
-  const othersLabel = h("span");
-  const others = disclosure({
-    label: [icon("eye-off"), othersLabel], class: "device-row found-row found-others", chevron: "end",
-    onChange: open => {
-      showOthers = open;
-      renderFound();
-    },
-  }, otherRows);
-  const othersToggleRow = collapse(others.trigger).root;
   const addressField = (textField({ attributes: { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", inputmode: "url" } }) as HTMLInputElement);
   bind(addressField, "addAddressPlaceholder", "placeholder");
   bind(addressField, "addAddressLabel", "aria-label");
@@ -97,10 +87,17 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     settingRowOf({ icon: "network", label: addressField, plain: true, control: h("div", { class: "device-end" }, addressNext.root) }),
     addressError.root,
     bind(h("p", { class: "setting-note pair-hint" }), "addAddressHint"));
+  const addressRow = settingRowOf({
+    as: "button", icon: "network", label: bind(h("span"), "addEnterAddress"), note: bind(h("span", { class: "setting-note" }), "addAddressHint"), control: icon("chevron-right"), class: "step-row",
+  });
+  addressRow.addEventListener("click", () => {
+    showStep("address");
+    focusShown(addressField);
+  });
   const chooseStep = h("div", { class: "pair-step" },
     h("div", { class: "device-subhead" }, bind(h("h3"), "addFound"), rescan.root),
-    foundNote.root, foundRows, othersToggleRow, others.root,
-    h("div", { class: "device-subhead" }, bind(h("h3"), "addEnterAddress")), addressForm);
+    foundNote.root, foundRows, addressRow);
+  const addressStep = h("div", { class: "pair-step" }, addressForm);
 
   const summaryName = h("strong");
   const summaryWhere = h("span", { class: "setting-note" });
@@ -157,45 +154,64 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   const accessStep = h("div", { class: "pair-step pair-result" }, emptyState({
     icon: remoteLogin ? "shield-check" : "monitor", title: accessTitle, text: accessWhy, action: remoteLogin ? accessEnable : undefined,
   }));
-  // The window asks for the result, not for who shows the code: each half says that by itself.
-  let mode: Mode = "control";
+  // The window first asks for the result, not for who shows the code. Each answer leads to its own screens.
+  let mode: Mode | undefined;
   const { controlled } = desktop.system.can;
-  const modeWords: Record<Mode, HTMLElement> = { control: bind(h("span"), "modeControl"), allow: bind(h("span"), "modeAllow") };
-  const modes = segments({ name: "mode", icons: true, class: "connect-modes", choices: [
-    { value: "control", icon: "arrow-up-right", label: modeWords.control }, { value: "allow", icon: "arrow-down-left", label: modeWords.allow },
-  ] });
-  bind(modes, "modeLabel", "aria-label");
-  const modeNote = bind(h("p", { class: "setting-note connect-note" }), "modeControlNote");
-  const controlHalf = h("div", { class: "connect-half" }, clientStep, chooseStep, accessStep, pairStep, doneStep);
-  addBody.append(modes, modeNote, controlHalf);
-  modes.addEventListener("click", event => {
-    const next = (event.target as Element).closest<HTMLElement>("[data-mode]")?.dataset.mode as Mode | undefined;
-    if (next && next !== mode) showMode(next);
-  });
+  /**
+   * The picture of an answer: the device that is controlled, with the pointer of who controls it. The other one shows a
+   * window that the person here moves; this one shows its code while the pointer of the other comes in.
+   */
+  const picture = (controlledHere: boolean): HTMLElement => h("span", { class: "answer-picture", "data-shape": controlledHere ? "laptop" : "monitor", "aria-hidden": "true" },
+    h("span", { class: "answer-screen" }, controlledHere ? h("span", { class: "answer-code" }, "482 913") : h("span", { class: "answer-window" }, h("i"), h("i"), h("i"))),
+    h("span", { class: "answer-foot" }),
+    h("span", { class: "answer-pointer" }, icon("mouse-pointer-2"), bind(h("span"), controlledHere ? "answerOther" : "answerYou")));
+  const answer = (value: Mode, label: Message, words: Message): HTMLElement => {
+    const button = h("button", { type: "button", class: "connect-answer", "data-mode": value },
+      picture(value === "allow"),
+      bind(h("strong"), label), bind(h("span", { class: "setting-note" }), words));
+    button.addEventListener("click", () => {
+      showMode(value);
+      focusShown(addBack);
+    });
+    return button;
+  };
+  const controlAnswer = answer("control", "modeControl", "modeControlNote");
+  const startStep = h("div", { class: "connect-start" },
+    h("div", { class: "connect-answers" }, controlAnswer, answer("allow", "modeAllow", "modeAllowNote")),
+    bind(h("p", { class: "setting-note" }), "modeBothNote"));
+  const controlHalf = h("div", { class: "connect-half" }, clientStep, chooseStep, addressStep, accessStep, pairStep, doneStep);
+  addBody.append(startStep, controlHalf);
 
-  /** Shows one half. Leaving the other one ends what it was doing: a search, or a code that waited. */
-  function showMode(next: Mode): void {
+  /** Shows the screens of one answer, or the question again. Leaving an answer ends what it was doing: a search, or a code that waited. */
+  function showMode(next: Mode | undefined): void {
+    const before = mode;
     mode = next;
-    if (next === "allow") {
-      stopSearch();
-      ctx.startAllow();
-    } else {
-      ctx.stopAllow();
-      startControl();
-    }
+    if (before === "control") stopSearch();
+    if (before === "allow") ctx.stopAllow();
+    if (next === "allow") ctx.startAllow();
+    if (next === "control") startControl();
     renderConnect();
   }
 
+  const stepTitles: Record<AddStep, Message> = {
+    client: "modeControl", choose: "modeControl", address: "addEnterAddress", access: "modeControl", pair: "addCodeTitle", done: "addDevice",
+  };
+  /** How big the window is: just the question, a list, or the code beside every permission. */
+  const sizeOf = (shown: Mode | undefined): string =>
+    shown === undefined ? "question"
+      : shown === "allow" ? (ctx.allowStage() === "setup" || ctx.allowStage() === "open" ? "code" : "list")
+        : step === "address" || step === "pair" ? "form" : "list";
   function renderConnect(): void {
-    for (const button of modes.querySelectorAll<HTMLElement>("[data-mode]")) setAttribute(button, "aria-pressed", String(button.dataset.mode === mode));
     mutual?.render();
     const allowing = mode === "allow";
-    // The choice shows while nothing was chosen in a half yet. A device that waits for its code, or the result, needs none.
-    const first = allowing ? ctx.allowStage() !== "done" : step === "choose" || step === "client";
-    setHidden(modes, !controlled || !first);
-    setHidden(modeNote, allowing || step !== "choose");
-    only([controlHalf, ctx.allowBody], [allowing ? ctx.allowBody : controlHalf]);
-    setHidden(addBack, allowing || (step !== "pair" && step !== "access"));
+    addWindow.dataset.size = sizeOf(mode);
+    only([startStep, controlHalf, ctx.allowBody], [mode === undefined ? startStep : allowing ? ctx.allowBody : controlHalf]);
+    const title = mode === undefined ? "addDevice" : allowing ? (ctx.allowStage() === "done" ? "addDevice" : "modeAllow") : stepTitles[step];
+    addTitle.dataset.text = title;
+    fadeText(addTitle, t(title));
+    // A result has nothing before it, and a system that nobody controls has no question to go back to.
+    const first = step === "choose" || step === "client";
+    setHidden(addBack, mode === undefined || (allowing ? ctx.allowStage() === "done" : step === "done" || (first && !controlled)));
     // While a code waits, the close button says that it also ends the pairing.
     const closeKey = allowing && ctx.allowStage() === "open" ? "pairClosePairing" : "close";
     if (addClose.dataset.label !== closeKey) addClose.dataset.label = closeKey;
@@ -244,7 +260,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     if (step !== "client" || clientErrorKey || ctx.overview?.thisDevice.sshClient === false) return;
     showStep("choose");
     if (!addOverlay.isOpen()) return;
-    focusShown(addressField);
+    focusShown(addressRow);
     void scan();
   }
   clientInstall.addEventListener("click", () => { void installClient(); });
@@ -285,15 +301,6 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     };
   }
 
-  /** A device without an open pairing window cannot pair, so its row only says that it is there. */
-  function otherRow(device: Found): Row<Found> {
-    const where = device.port === 22 ? device.host : `${device.host}:${device.port}`;
-    const root = h("div", { class: "device-row found-info" },
-      kindIcon("desktop"),
-      h("div", { class: "device-row-text" }, oneLine(h("strong", {}, device.name)), h("span", { class: "setting-note" }, where)));
-    return { root, update() {} };
-  }
-
   function settleIcons(): void {
     if (ctx.built) {
       ctx.built = false;
@@ -304,17 +311,10 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   function renderFound(): void {
     rescan.disable(scanning ? t("addSearching") : undefined, t("addSearchAgain"));
     rescan.button.toggleAttribute("aria-busy", scanning);
+    // Every device can be chosen: one whose code did not reach this network still shows it on its screen. The ones that
+    // announce it go first.
     const pairing = found.filter(device => device.pairing !== null);
-    const rest = found.filter(device => device.pairing === null);
-    foundList.sync(pairing);
-    otherList.sync(rest);
-    if (!rest.length) showOthers = false;
-    setCollapse(othersToggleRow, rest.length > 0);
-    others.set(showOthers);
-    const othersText = showOthers ? t("addOthersHide")
-      : rest.length === 1 ? t("addOthersOne") : fill(t("addOthersMany"), { count: String(rest.length) });
-    // With nothing behind it the row closes, and it keeps its last words while it does.
-    if (rest.length > 0 && othersLabel.textContent !== othersText) fadeText(othersLabel, othersText);
+    foundList.sync([...pairing, ...found.filter(device => device.pairing === null)]);
     const text = scanning && !found.length ? t("addSearching")
       : scanError ? t(scanError) : !found.length ? t("addNoneFound") : pairing.length ? "" : t("addNonePairing");
     foundNote.set(text);
@@ -426,8 +426,8 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
 
   function showStep(next: AddStep): void {
     step = next;
-    const shown = { client: clientStep, choose: chooseStep, access: accessStep, pair: pairStep, done: doneStep }[next];
-    only([clientStep, chooseStep, accessStep, pairStep, doneStep], [shown]);
+    const shown = { client: clientStep, choose: chooseStep, address: addressStep, access: accessStep, pair: pairStep, done: doneStep }[next];
+    only([clientStep, chooseStep, addressStep, accessStep, pairStep, doneStep], [shown]);
     renderPairForm();
     renderAccess();
     renderConnect();
@@ -455,15 +455,22 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   }
 
   function goBack(): void {
+    if (mode === "allow" || step === "choose" || step === "client") {
+      showMode(undefined);
+      focusShown(controlAnswer);
+      return;
+    }
+    const again = typed && step !== "address";
+    typed = false;
     addAttempt += 1;
     pairBusy = false;
     selected = undefined;
     codeField.value = "";
     pairErrorKey = undefined;
     accountField.value = "";
-    showStep("choose");
-    focusShown(addressField);
-    void scan(true);
+    showStep(again ? "address" : "choose");
+    focusShown(again ? addressField : addressRow);
+    if (!again) void scan(true);
   }
 
   addDone.addEventListener("click", () => addOverlay.close());
@@ -480,6 +487,7 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     accountField.value = "";
     codeField.value = "";
     pairErrorKey = undefined;
+    typed = false;
   }
 
   const addOverlay = mountWindow(addWindow, addClose, { onClose: () => {
@@ -487,15 +495,12 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     if (mode === "control" && step === "done") ctx.detailHost.querySelector<HTMLElement>(".device-pane[data-open] h1")?.focus();
     stopSearch();
     ctx.stopAllow();
-    mode = "control";
-    showStep("choose");
-    renderAddress();
+    mode = undefined;
   } });
 
   /** Shows the first step of the half that controls another device, and searches. */
   function startControl(): void {
     found = [];
-    showOthers = false;
     scanError = undefined;
     const missing = ctx.overview?.thisDevice.sshClient === false;
     showStep(missing ? "client" : "choose");
@@ -504,14 +509,18 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
     if (!missing && addOverlay.isOpen()) void scan();
   }
 
-  function openConnect(trigger: HTMLElement, wanted: Mode = "control"): void {
-    const next = controlled && (wanted === "allow" || ctx.overview?.thisDevice.pairing.open === true) ? "allow" : "control";
+  function openConnect(trigger: HTMLElement, wanted?: Mode): void {
+    const next = !controlled ? "control" : ctx.overview?.thisDevice.pairing.open === true ? "allow" : wanted;
     if (!addOverlay.isOpen()) {
       if (!ctx.allowBody.isConnected) addBody.append(ctx.allowBody);
+      // The first screen shows at once, so it never fades from the one the window closed on.
+      for (const [node, on] of [[startStep, next === undefined], [controlHalf, next === "control"], [ctx.allowBody, next === "allow"]] as const) hideNow(node, !on);
+      addWindow.dataset.size = sizeOf(next);
       addOverlay.open(trigger, addClose);
     }
     showMode(next);
-    if (next === "control") focusShown(step === "client" ? clientInstall : addressField);
+    if (next === undefined) focusShown(controlAnswer);
+    if (next === "control") focusShown(step === "client" ? clientInstall : addressRow);
   }
 
   async function submitPair(): Promise<void> {
@@ -558,7 +567,9 @@ export function mountConnectDevice(ctx: DevicesContext): ConnectApi {
   addressForm.addEventListener("submit", event => {
     event.preventDefault();
     const parsed = parseAddress(addressField.value);
-    if (parsed && parsed !== "invalid") choose({ name: parsed.host, host: parsed.host, port: parsed.port ?? 22, pairing: null });
+    if (!parsed || parsed === "invalid") return;
+    typed = true;
+    choose({ name: parsed.host, host: parsed.host, port: parsed.port ?? 22, pairing: null });
   });
   pairStep.addEventListener("submit", event => {
     event.preventDefault();

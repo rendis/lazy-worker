@@ -729,6 +729,8 @@ fn every_device_management_request_is_local_only() {
         json!({"command": "openScreenSharingSettings"}),
         json!({"command": "openScreen", "args": {"id": id}}),
         json!({"command": "requestAppMirrorAccess", "args": {"permission": "screenRecording"}}),
+        json!({"command": "getOldDisplays"}),
+        json!({"command": "forgetOldDisplays"}),
         json!({"command": "useApplication", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),
         json!({"command": "getAppMirrors"}),
         json!({"command": "endAppMirror", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),
@@ -1462,6 +1464,10 @@ fn using_an_application_is_read_with_its_capability_and_opened_only_at_the_main_
     assert_eq!(plan(&Route::Device(id.to_owned()), &ask), Plan::Forward(id.to_owned()));
     assert_eq!(plan(&Route::Local, &ask), Plan::Here);
     assert!(serde_json::from_value::<Request>(json!({"command": "requestAppMirrorAccess", "args": {"permission": "camera"}})).is_err());
+    // Nor does another device learn or change what macOS keeps of old displays.
+    let (count, forget) = (request(json!({"command": "getOldDisplays"})), request(json!({"command": "forgetOldDisplays"})));
+    assert!(count.is_read() && !forget.is_read());
+    assert!([&count, &forget].iter().all(|asked| !asked.may_be_called_remotely() && asked.access(&preferences) == Access::LocalOnly));
     // Showing, listing and ending a window is the main window of the device that controls, never a window of another.
     for value in [
         json!({"command": "useApplication", "args": {"id": id, "bundleId": "com.apple.TextEdit"}}),

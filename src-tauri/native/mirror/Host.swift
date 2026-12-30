@@ -56,6 +56,8 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         flagLock.lock(); defer { flagLock.unlock() }
         return read(&flags)
     }
+    /// Read on `frames`, by the ticker.
+    var viewer = ViewerWatch()
     /// Minutes of idleness before the mirror ends by itself (`0` = never, the default).
     var closeAfterMinutes: Int { get { flag { $0.closeAfterMinutes } } set { flag { $0.closeAfterMinutes = newValue } } }
     /// The viewer said that it reads `state` frames ("in use there"). One that does not is resumed by its own input.
@@ -200,6 +202,7 @@ final class HostSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             // A window that could not go back at once, or that appears there later, does so now.
             if self.paused, !self.resuming, self.ticks % 4 == 0 { self.inputQueue.async { self.giveBack() } }
             self.watchIdle()
+            if self.viewer.gone(heard: self.wire.heardPulse()) { self.finish("the viewer went silent") }
             self.pin()
             let tick = self.ticks
             self.scanQueue.async {

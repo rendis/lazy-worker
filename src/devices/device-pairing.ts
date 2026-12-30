@@ -5,6 +5,7 @@ import { type Message } from "../i18n/messages";
 import { h, setText, note, icon, type Child, setAttribute, fill } from "../ui/dom";
 import { hideNow, only, fadeText, setHidden } from "../ui/motion";
 import { actionButton, copyButton, emptyState, settingRow } from "../ui/ui";
+import { askKnown, rememberExplained, wasExplained } from "../ui/permission";
 import { resultPanel, connectVisual } from "../ui/success";
 import { formatSession } from "../ui/time";
 import type { DevicesContext } from "./device-context";
@@ -98,7 +99,7 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   })])) as Record<SensitiveId, SensitiveRow>;
   const pairSensitive = sensitiveGroup(t, sensitiveIds.map(id => pairRows[id]));
   const panel = permissionsPanel(t, {
-    title: "permsWill", fold: true, sensitive: pairSensitive.root,
+    title: "permsWill", sensitive: pairSensitive.root,
     onChange: level => {
       grant.level = level;
       renderPairLevel();
@@ -180,18 +181,17 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const codeLine = h("div", { class: "pair-code-line" }, codeText, codeCopy.root);
   const codeHidden = bind(h("p", { class: "setting-note" }), "pairCodeHidden");
   const accountText = h("dd");
-  const reachText = h("dd", { class: "pair-reach" });
+  const reachText = h("dd");
   const nameText = h("dd");
   const timeText = h("span", { class: "pair-time" });
   const attemptsText = h("dd");
   const fact = (label: Message, ...value: Child[]) => [bind(h("dt"), label), ...value];
-  // Two columns, so the whole step shows at once with no scrolling: the code and its facts on one side, what the new
-  // device may do on the other. The choices can change while the code waits, and the device that pairs gets the last one.
+  // Everything shows at once, with nothing behind a row: the code and its facts on one side, and what the new device may
+  // do on the other. The choices can change while the code waits, and the device that pairs gets the last one.
   const openStage = h("div", { class: "pair-step pair-open" },
     h("div", { class: "pair-code-side" },
-      h("div", { class: "pair-code-box" },
-        bind(h("p", { class: "setting-note" }), "pairCodeLabel"), codeLine, codeHidden,
-        bind(h("p", { class: "setting-note" }), "pairCodeCopyHint")),
+      bind(h("h3"), "pairCodeLabel"), codeLine, codeHidden,
+      bind(h("p", { class: "setting-note" }), "pairCodeCopyHint"),
       h("dl", { class: "pair-facts" },
         // The other device finds one that dials by its name on this network. It needs no account and no address.
         ...(dials ? fact("pairNameLabel", nameText) : [...fact("pairAccountLabel", accountText), ...fact("pairReachLabel", reachText)]),
@@ -212,12 +212,11 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
   const stages: Record<Stage, HTMLElement> = { access: accessStage, setup: setupStage, open: openStage, done: doneStage };
   const allowBody = h("div", { class: "connect-half" }, ...Object.values(stages));
 
-  /** Puts the choices back at the safe default, for the next window. */
+  /** Puts the choices back for the next window: the recommended permissions, never Files nor Terminal. */
   function resetGrant(): void {
-    grant.level = undefined;
+    grant.level = ctx.overview?.thisDevice.recommendedLevel;
     sensitive = {};
     pairFiles = store.lastFiles();
-    panel.close();
   }
 
   function stopAllow(): void {
@@ -309,6 +308,13 @@ export function mountAllowControl(ctx: DevicesContext): PairingApi {
     if (opening) return;
     opening = true;
     openFailed = false;
+    // This device announces its code on the network, and macOS may ask for that. The first time says what for. The code
+    // works without it: the other device then needs the address.
+    if (desktop.system.name === "macos" && !wasExplained("localNetwork") && await askKnown("localNetwork", t)) rememberExplained("localNetwork");
+    if (!active) {
+      opening = false;
+      return;
+    }
     appliedFor = undefined;
     resetGrant();
     renderPairWindow();

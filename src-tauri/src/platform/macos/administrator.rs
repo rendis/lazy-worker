@@ -53,13 +53,13 @@ pub fn run(script: &str, prompt: &str, failed: Code) -> Result<(), Code> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .output()
-        .map_err(|_| failed)?;
+        .map_err(crate::journal::because_io(failed))?;
     if result.status.success() {
         Ok(())
     } else if String::from_utf8_lossy(&result.stderr).contains("-128") {
         Err("adminCanceled")
     } else {
-        Err(failed)
+        Err(crate::journal::missing(failed)())
     }
 }
 

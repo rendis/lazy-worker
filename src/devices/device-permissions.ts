@@ -2,8 +2,8 @@ import type { AccessLevel, CapabilityId } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 import { type Child, disclosure, fill, h, icon, setAttribute, setText } from "../ui/dom";
 import { fadeText, setHidden } from "../ui/motion";
-import { choiceCard, confirmCard, infoTip, settingRow, switchControl } from "../ui/ui";
-import { grantedBy, joinNames, levelCount, reverseCapability, shortcutOf, withCapability, type Shortcut } from "./level-words";
+import { choiceCard, confirmCard, infoTip, switchControl } from "../ui/ui";
+import { grantedBy, joinNames, levelCount, shortcutOf, withCapability, type Shortcut } from "./level-words";
 
 // What a device may do here, in one panel: two shortcuts, and under them every permission they turn on or off, each with
 // its own switch. The page of a device and the pairing window use the same one. Every change applies at once.
@@ -92,22 +92,14 @@ export function permissionsPanel(t: (key: Message) => string, options: {
     });
     return { ...item, root, input: toggle.input, words: name, tipNode: tip };
   });
-  const reverseToggle = switchControl({ attributes: { "data-capability": reverseCapability } });
-  const reverseName = h("span");
-  const reverseNote = h("span", { class: "setting-note" });
-  const reverse = settingRow({ icon: "share-2", label: reverseName, note: reverseNote, as: "label", class: "permission-reverse", control: reverseToggle.root });
-  reverseToggle.input.addEventListener("change", () => {
-    if (state) propose(withCapability(state.level, reverseCapability, reverseToggle.input.checked, state.offered), reverseToggle.root, false);
-  });
-
   const count = h("span", { class: "setting-note" });
   const canWords = h("span");
   const foldName = h("strong");
-  const list: Child[] = [h("div", { class: "permission-list" }, ...rows.map(({ root }) => root)), reverse, options.sensitive];
+  const list: Child[] = [h("div", { class: "permission-list" }, ...rows.map(({ root }) => root)), options.sensitive];
   const fold = options.fold ? disclosure({ label: [h("span", { class: "permission-fold-words" }, foldName, count)] }, ...list) : undefined;
   const root = h("section", { class: "permissions-panel" },
-    h("div", { class: "permissions-head" }, title, note), group,
-    ...(fold ? [h("div", { class: "permission-fold" }, fold.trigger, fold.root)] : [h("div", { class: "permissions-count" }, canWords, count), ...list]));
+    h("div", { class: "permissions-head" }, title && !fold ? h("div", { class: "permissions-title" }, title, count) : title, note), group,
+    ...(fold ? [h("div", { class: "permission-fold" }, fold.trigger, fold.root)] : title ? list : [h("div", { class: "permissions-count" }, canWords, count), ...list]));
 
   const question = h("span");
   const questionDetail = h("span");
@@ -162,7 +154,7 @@ export function permissionsPanel(t: (key: Message) => string, options: {
   function render(): void {
     if (!state) return;
     const { paused } = state;
-    for (const node of [group, reverse, options.sensitive]) wait(node, paused !== undefined);
+    for (const node of [group, options.sensitive]) wait(node, paused !== undefined);
     for (const row of rows) wait(row.root, paused !== undefined && !(paused.lends && lent.includes(row.id)));
     const { level, offered, recommended, sensitive, sensitiveWords } = state;
     const on = new Set(grantedBy(level, offered));
@@ -184,10 +176,6 @@ export function permissionsPanel(t: (key: Message) => string, options: {
       row.root.toggleAttribute("data-on", on.has(row.id));
       if (row.input.checked !== on.has(row.id)) row.input.checked = on.has(row.id);
     }
-    setHidden(reverse, !offered.includes(reverseCapability));
-    setText(reverseName, t("capHubName"));
-    setText(reverseNote, t("capHub"));
-    if (reverseToggle.input.checked !== on.has(reverseCapability)) reverseToggle.input.checked = on.has(reverseCapability);
     const counted = levelCount(t, level, offered, recommended, sensitive);
     setText(canWords, t("permsCan"));
     setText(foldName, t("permsFold"));

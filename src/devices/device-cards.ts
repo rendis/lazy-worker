@@ -2,7 +2,7 @@ import { type Controller, type RemoteDevice, desktop, type DevicesOverview } fro
 import { mailboxBlocked } from "./mailbox";
 import { canControl, relationWords } from "../bridge/relation";
 import { h, icon, fill, setText, setAttribute } from "../ui/dom";
-import { reducedMotion, fadeText, setHidden } from "../ui/motion";
+import { reducedMotion, fadeText, hideNow, setHidden } from "../ui/motion";
 import { moreMenu } from "../ui/menus";
 import { setTip as markTip, textLink, tip, whileOpening } from "../ui/ui";
 import type { DevicesContext } from "./device-context";
@@ -56,10 +56,9 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
     if (item.leaving) return leavingRow(item);
     const name = h("strong", {}, item.name || t("thisDevice"));
     const paneName = h("h1", { tabindex: "-1" }, item.name || t("thisDevice"));
-    // The state of a paired device, in the card and in its pane. A device that does not let this one in says why in a line of its own.
+    // The state of a paired device, in the card and in its pane. A device that does not let this one in says why there, once.
     const state = h("span", { class: "device-state" });
     const paneState = h("span", { class: "device-state" });
-    const why = h("span", { class: "device-why", hidden: true });
     // Its Lazy Worker version: in the pane after the state, amber with Update while it is older than this device's. The
     // card only carries an amber dot, whose tip says which version it is.
     const versionText = h("span", { "aria-hidden": "true" });
@@ -104,14 +103,9 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
             question: fill(t("forgetConfirm"), { name: peer.name }), detail: t("forgetPeerDetail"),
           }] : [];
         }
-        // Forgetting ends both ways, so a device that also controls this one is said to stop.
-        const mutual = peer !== undefined;
-        const forgetDetail = device.refusal === "denied" ? mutual ? "forgetConfirmDeniedMutualDetail" : "forgetConfirmDeniedDetail"
-          : device.online === true ? mutual ? "forgetConfirmMutualDetail" : "forgetConfirmDetail"
-          : mutual ? "forgetConfirmOfflineMutualDetail" : "forgetConfirmOfflineDetail";
         const forgetChoice = {
           glyph: "user-minus", label: t("forgetAccept"), danger: true, run: () => forgetRemote(device),
-          question: fill(t("forgetConfirm"), { name: device.name }), detail: t(forgetDetail),
+          question: fill(t("forgetConfirm"), { name: device.name }), detail: t(ctx.forgetDetail(device, peer !== undefined)),
         };
         return locked ? [forgetChoice] : [...(remoteContent?.choices() ?? []), { glyph: "refresh-cw", label: t("refreshDevice"), run: () => refreshDevice(device) }, forgetChoice];
       },
@@ -135,12 +129,17 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
       paneSub.append(paneState, paneVersion, updateLink);
     }
     const cardEnd = h("span", { class: "device-card-end" }, !item.self && unread);
+    const deniedEnd = remote && ctx.deniedActions(remote, () => latestPeer !== undefined);
+    if (deniedEnd) {
+      hideNow(deniedEnd, true);
+      cardEnd.append(deniedEnd);
+    }
     const head = h("div", { class: "device-head" },
       kindTile(item.kind),
       h("span", { class: "device-name" },
         nameTip,
         sub),
-      cardEnd, !item.self && why);
+      cardEnd);
     // The actions of the selected device sit in the header of its pane. A device that refuses this Mac and has no
     // permissions here has no pane to select, so they move to its card.
     const selfContent = item.self ? thisDeviceBody() : undefined;
@@ -209,7 +208,7 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
         const box = mailboxOf({ device: device.id });
         const refuses = device.refusal === "denied" || device.refusal === "remoteOff";
         place(refuses && !peer);
-        setHidden(refreshButton.root, !(refuses && !peer));
+        setHidden(refreshButton.root, !(device.refusal === "remoteOff" && !peer));
         // The tip of an off button explains it in the words of the mailbox window: off there, not reached, or not answered yet.
         const blocked = mailboxBlocked(box?.granted ?? null, box?.check ?? null, device.name, t, host.language());
         const checking = refreshing.has(device.id);
@@ -263,9 +262,10 @@ export function mountDeviceCards(ctx: DevicesContext): CardsApi {
           setAttribute(olderDot, "aria-label", olderDot.dataset.tip);
         }
         setHidden(olderDot, !known.older);
-        // The cause and what to do show in a line of the card, not in a tip.
-        setText(why, refusal === "denied" ? t("deviceDeniedLine") : refusal === "remoteOff" ? t("deviceRemoteOffLine") : "");
-        setHidden(why, refusal === undefined);
+        // One that took this device off its list has two ways out, right on its card.
+        const out = refusal === "denied" && !peer;
+        if (deniedEnd) setHidden(deniedEnd, !out);
+        setHidden(more.root, out);
         setAttribute(refreshButton.button, "aria-busy", String(checking));
         const offline = usable ? undefined : reason ?? t("deviceOfflineTip");
         open.disable(offline, t("openDeviceTip"));

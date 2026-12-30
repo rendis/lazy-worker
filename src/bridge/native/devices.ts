@@ -89,6 +89,16 @@ export const devicesBridge = {
     if (native) return call("requestAppMirrorAccess", { permission });
     return preview.devices.requestAppMirrorAccess(permission);
   },
+  /** How many displays that earlier versions made for shared applications macOS still keeps. */
+  async getOldDisplays(): Promise<number> {
+    if (native) return call("getOldDisplays");
+    return preview.devices.getOldDisplays();
+  },
+  /** Takes them out of macOS, which asks for an administrator password. It fails while macOS keeps one. */
+  async forgetOldDisplays(): Promise<void> {
+    if (native) return call("forgetOldDisplays");
+    return preview.devices.forgetOldDisplays();
+  },
   /** Shows an application of a controlled device in a window here, or brings its window to the front. */
   async useApplication(id: string, bundleId: string): Promise<void> {
     if (native) return call("useApplication", { id, bundleId });

@@ -3,7 +3,7 @@ import type { FilesMode, FilesScope, FilesUntil } from "../bridge/files";
 import type { Language, Message } from "../i18n/messages";
 import { fill, h, icon, setAttribute, setText } from "../ui/dom";
 import { openContextMenu, type MenuChoice } from "../ui/menus";
-import { fadeThrough, spotlight } from "../ui/motion";
+import { fadeThrough, flowHeight, spotlight } from "../ui/motion";
 import { chip, switchControl, textLink } from "../ui/ui";
 import { formatClock, isToday } from "../ui/time";
 import { isRecord } from "./device-context";
@@ -298,7 +298,7 @@ export function sensitiveRow(host: RowHost, id: SensitiveId, actions: {
       }
     };
     if (first) apply();
-    else fadeThrough(line, apply);
+    else fadeThrough(line, () => flowHeight(line, apply));
   }
 
   return {

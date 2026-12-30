@@ -100,9 +100,16 @@ export function flowText(node: HTMLElement, text: string, apply?: () => void): v
     apply?.();
     return;
   }
+  flowHeight(node, () => {
+    fadeText(node, text);
+    apply?.();
+  });
+}
+
+/** Applies a change that may make the node taller or shorter, and moves the rows after it instead of jumping them. */
+export function flowHeight(node: HTMLElement, apply: () => void): void {
   const before = still(node) ? undefined : node.getBoundingClientRect().height;
-  fadeText(node, text);
-  apply?.();
+  apply();
   if (before === undefined) return;
   const after = node.getBoundingClientRect().height;
   if (Math.abs(after - before) > 0.5) {

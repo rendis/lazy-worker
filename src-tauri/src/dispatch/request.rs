@@ -161,6 +161,11 @@ pub enum Request {
     /// Asks macOS for Screen Recording or Accessibility, and opens its pane when it is still not allowed. Only the
     /// person at this device does it.
     RequestAppMirrorAccess { permission: crate::platform::MirrorPermission },
+    /// How many displays that earlier versions made for shared applications macOS still keeps. Only the person at this
+    /// device reads it.
+    GetOldDisplays,
+    /// Takes those displays out of macOS with one administrator prompt. Only the person at this device does it.
+    ForgetOldDisplays,
     /// Uses one application of a device that this one controls in a window here. Same rule as `OpenScreen`.
     UseApplication { id: String, bundle_id: String },
     /// The applications of other devices that this one shows in a window now.
