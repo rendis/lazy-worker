@@ -1041,7 +1041,8 @@ async function run() {
         await lockByItself(p, text);
         await unlock(p);
         assert(await recover(p).count() === 0, "notes that could be saved after the unlock ask for nothing");
-        await p.locator("[data-meeting-row]").first().click();
+        // By its name: the sample meetings of today have a fixed hour, so early in the day they come before this one.
+        await p.locator("[data-meeting-row]", { hasText: "Meeting" }).first().click();
         await p.waitForFunction(words => document.body.textContent.includes(words) || [...document.querySelectorAll("textarea")].some(area => area.value.includes(words)), text, { timeout: 5000 });
       });
       // "Lock meetings" in Settings asks the vault, not what the hidden library showed last: it locks after an unlock from another row.
