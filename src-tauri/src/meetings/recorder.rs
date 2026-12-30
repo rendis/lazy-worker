@@ -291,15 +291,14 @@ impl Active {
     }
 
     fn view(&self) -> Recording {
-        let first_loss_ms = self.losses.first_ms();
         Recording {
             id: self.id.clone(),
             seconds: self.seconds(),
             microphone_only: matches!(self.source, Source::Microphone(_)),
-            partial: first_loss_ms.is_some(),
+            partial: self.losses.large(),
             // Meetings::recording adds the current writer state to this capture snapshot.
             transcription_interrupted: false,
-            first_loss_ms,
+            first_loss_ms: self.losses.first_ms(),
             paused: self.paused.is_some(),
             held: self.held_by.is_some(),
             pauses: self.pauses.clone(),
@@ -1479,7 +1478,7 @@ impl Engine {
         self.step();
         self.warn_unrecovered();
         if let Some(live) = &mut self.live {
-            if !live.notified && live.losses.partial() {
+            if !live.notified && live.losses.large() {
                 live.notified = true;
                 self.recorder.host().warn("meetingIncomplete");
                 self.recorder.host().changed();
@@ -1587,14 +1586,13 @@ impl Engine {
 
     /// The last frames of a recording go to its writer, and the meeting keeps its length.
     fn seal(&self, mut live: Live, active: &Recording) {
-        let mut signals = live.pipeline.finish();
+        let signals = live.pipeline.finish();
         for start in live.missing.into_iter().flatten() {
             // A channel that failed as the recording ended leaves no span: nothing was missed after it.
             if live.pipeline.heard_ms() > start {
                 live.losses.record(Reason::Capture, start, live.pipeline.heard_ms());
             }
         }
-        signals.push(Signal::Ended { at_ms: live.pipeline.heard_ms() });
         Self::emit(&live.sink, &live.losses, signals);
         if let Err(code) = self.recorder.vault.edit_meta(&active.id, |meta| {
             meta.seconds = active.seconds;
@@ -1604,6 +1602,8 @@ impl Engine {
         }) {
             self.recorder.host().warn(code);
         }
+        // Last: the writer ends on it, and the final summary weighs the losses against the length of the meeting.
+        Self::emit(&live.sink, &live.losses, vec![Signal::Ended { at_ms: live.pipeline.heard_ms() }]);
     }
 
     /// Never wait for the reader. A gap belongs to the recording even if the signal itself is dropped.

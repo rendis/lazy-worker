@@ -50,7 +50,7 @@ pub mod speakers;
 pub mod voices;
 
 use super::{
-    capture::{losses::{Losses, Reason}, Frame, Signal, Sink, Speaker, QUEUE},
+    capture::{losses::{worth_note, Losses, Reason}, Frame, Signal, Sink, Speaker, QUEUE},
     models::ModelStore,
     naming::Naming,
     recorder::Consumer,
@@ -470,17 +470,21 @@ impl Transcription {
                     // Publish the terminal state only after the sealed metadata is visible to the summary worker. A vault
                     // that locked during the end pass keeps the record it has: the next unlock reads the meeting as live
                     // text (`Meta::improving`), with nothing lost.
+                    // Incomplete by the rule of the note (`worth_note`), or by any loss when the length cannot be read.
+                    let mut incomplete = pace.losses.partial();
                     match this.vault.edit_meta(&meeting, |meta| {
                         meta.losses = pace.losses.snapshot();
                         meta.transcribing = false;
+                        incomplete = worth_note(&meta.losses, meta.seconds);
                     }) {
                         Ok(()) | Err(LOCKED) => {}
                         Err(code) => {
+                            incomplete = true;
                             pace.losses.record(Reason::Storage, 0, 0);
                             (this.warn.lock().unwrap().clone())(code);
                         }
                     }
-                    let state = if pace.losses.partial() { "incomplete" } else { "done" };
+                    let state = if incomplete { "incomplete" } else { "done" };
                     events(Event::State { meeting, state });
                 })
                 .map_err(|_| {

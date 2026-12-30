@@ -81,6 +81,7 @@ pub struct Recording {
     /// The times when it waited so far.
     pub pauses: Vec<vault::Pause>,
     pub microphone_only: bool,
+    /// Enough is lost to say so (`capture::losses::Losses::large`).
     pub partial: bool,
     /// The helper is unavailable now. Earlier gaps stay in partial after it recovers.
     pub transcription_interrupted: bool,

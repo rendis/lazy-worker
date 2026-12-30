@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     meetings::{
+        capture::losses::{Loss, Reason},
         engine::tests::{chat_reply, rig, Fake, Reply, Rig},
         settings::{Effort, Engine as Choice, SummaryLanguage},
         vault::{Meta, Voices},
@@ -1116,6 +1117,45 @@ fn a_request_with_nothing_new_says_so_and_no_engine_says_why_and_never_sticks() 
     f.summaries.observe(&transcribe::Event::State { meeting: id, state: "incomplete" });
 }
 
+/// The worker answers a request at once when no engine is chosen, and an answer that came before "queued" would leave the views on
+/// it. So as "queued" is said, the worker has not seen the request, however long that takes.
+#[test]
+fn a_request_is_queued_before_its_answer_however_fast_the_answer_comes() {
+    let f = fixture(|_| Err("unused"));
+    {
+        let mut settings = f.rig.settings.lock().unwrap();
+        settings.summary.engine = Choice::Unset;
+        settings.format_enabled = false;
+        settings.live_summary_seconds = 0;
+    }
+    let id = meeting(&f, &transcript());
+    f.summaries.observe(&transcribe::Event::State { meeting: id.clone(), state: "loading" });
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: transcript() });
+    let track = f.summaries.tracks.lock().unwrap().get(&id).cloned().unwrap();
+    let (log, seen) = (f.events.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let early = seen.clone();
+    f.summaries.set_events(Arc::new(move |event| {
+        if matches!(event, Event::State { state: "queued", .. }) {
+            let bound = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < bound {
+                // The request waits for the worker, or the worker took it (`early`: with no schedule, only a request sets it).
+                let state = track.state.lock().unwrap();
+                early.fetch_or(state.request || state.early, std::sync::atomic::Ordering::SeqCst);
+                drop(state);
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        log.lock().unwrap().push(event);
+    }));
+    f.summaries.update(&id).unwrap();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { state: "failed", .. })) && events.iter().any(|e| matches!(e, Event::State { state: "queued", .. })));
+    assert!(!seen.load(std::sync::atomic::Ordering::SeqCst), "the worker could answer before the request was said to wait");
+    let states: Vec<&str> = f.events.lock().unwrap().iter().filter_map(|e| if let Event::State { pass: "running", state, .. } = e { Some(*state) } else { None }).collect();
+    assert_eq!((states.first(), states.last()), (Some(&"queued"), Some(&"failed")), "{states:?}");
+    assert!(!f.summaries.status(&id).queued);
+    f.summaries.observe(&transcribe::Event::State { meeting: id, state: "done" });
+}
+
 /// A Chat Completions answer that says what it used.
 fn used_reply(text: &str, input: u64, output: u64) -> Reply {
     Reply(200, json!({"choices": [{"message": {"role": "assistant", "content": text}}], "usage": {"prompt_tokens": input, "completion_tokens": output}}).to_string())
@@ -1319,6 +1359,38 @@ fn process_again_runs_the_classification_again_but_updating_the_summary_does_not
     f.summaries.update(&id).unwrap();
     wait_for(&f, |events| events.iter().filter(|e| matches!(e, Event::State { pass: "final", state: "done", .. })).count() >= 2);
     assert_eq!(calls(&service), 1, "Actualizar resumen does not classify");
+}
+
+/// A recorded hour that lost `losses`, summarized by itself as its transcript ends: its final summary, if any.
+fn summary_after(losses: &[Loss]) -> Option<serde_json::Value> {
+    let f = fixture(|_| Err("unused"));
+    let service = Fake::start(|_| chat_reply(ANSWER));
+    through_service(&f, &service);
+    f.rig.settings.lock().unwrap().live_summary_seconds = 0;
+    let id = meeting(&f, &transcript());
+    f.vault
+        .edit_meta(&id, |meta| {
+            meta.seconds = 3600;
+            meta.losses = losses.to_vec();
+            meta.final_pending = true;
+        })
+        .unwrap();
+    let at = |state: &'static str| transcribe::Event::State { meeting: id.clone(), state };
+    f.summaries.observe(&at("loading"));
+    f.summaries.observe(&transcribe::Event::Segments { meeting: id.clone(), segments: transcript() });
+    // The end pass begins, with the losses sealed: the final summary is written from the live text.
+    f.summaries.observe(&at("improving"));
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "done" | "failed", .. })));
+    f.summaries.observe(&at("done"));
+    f.vault.read(&id).unwrap().summary
+}
+
+#[test]
+fn a_few_lost_seconds_never_stop_the_final_summary_and_a_large_loss_does() {
+    let loss = |start_ms, end_ms| Loss { start_ms, end_ms, reason: Reason::Capture };
+    assert!(summary_after(&[loss(12_000, 14_000), loss(3_599_700, 3_600_000)]).is_some());
+    assert!(summary_after(&[loss(12_000, 60_000)]).is_none(), "the person asks for the summary of a meeting that lost 48 s");
+    assert!(summary_after(&[Loss { start_ms: 0, end_ms: 0, reason: Reason::Model }]).is_none(), "nobody knows how much is lost");
 }
 
 #[test]

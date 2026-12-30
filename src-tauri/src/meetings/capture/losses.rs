@@ -20,8 +20,8 @@ pub struct Loss {
     pub reason: Reason,
 }
 
-/// The note about missing audio or text shows only for a loss the person would notice: more than this much in all, or more
-/// than this share of the meeting (our rule). The document (`Meeting::loss_note`) and the export follow the same rule.
+/// Missing audio or text counts only when the person would notice it: more than this much in all, or more than this share of
+/// the meeting (our rule). The document (`Meeting::loss_note`), the export and the final summary follow the same rule.
 pub const NOTE_MS: u64 = 30_000;
 pub const NOTE_SHARE: f64 = 0.05;
 
@@ -43,12 +43,17 @@ pub fn lost_ms(losses: &[Loss]) -> u64 {
     total
 }
 
-/// Whether the note about missing audio or text shows: enough is lost, or something failed whose extent is unknown. A
-/// short gap, such as the last half second of a call, never shows it.
+/// Whether the note about missing audio or text shows, and the final summary waits for the person: enough is lost, or
+/// something failed whose extent is unknown. A short gap, such as the last half second of a call, never does it.
 pub fn worth_note(losses: &[Loss], seconds: u64) -> bool {
-    let lost = lost_ms(losses);
+    large(losses) || lost_ms(losses) as f64 > NOTE_SHARE * seconds as f64 * 1000.0
+}
+
+/// The part of the rule that a meeting still running can answer: its share waits for the whole length, because two seconds
+/// are a large share of the first ten.
+fn large(losses: &[Loss]) -> bool {
     let unknown = losses.iter().any(|loss| loss.end_ms <= loss.start_ms && loss.reason != Reason::Capture);
-    unknown || lost > NOTE_MS || lost as f64 > NOTE_SHARE * seconds as f64 * 1000.0
+    unknown || lost_ms(losses) > NOTE_MS
 }
 
 /// A long overload must not grow an unbounded second queue. After the first 256 ranges, widen
@@ -91,6 +96,11 @@ impl Losses {
         !self.0.lock().unwrap().is_empty()
     }
 
+    /// Whether the meeting that runs has lost enough to say so (`large`).
+    pub fn large(&self) -> bool {
+        large(&self.0.lock().unwrap())
+    }
+
     pub fn first_ms(&self) -> Option<u64> {
         self.0.lock().unwrap().iter().map(|span| span.start_ms).min()
     }
@@ -120,5 +130,17 @@ mod tests {
         assert!(worth_note(&[loss(0, 31_000, Reason::Capture)], 3600));
         assert!(worth_note(&[loss(0, 20_000, Reason::Capture)], 200), "more than 5 % of a short meeting");
         assert!(worth_note(&[loss(0, 0, Reason::Model)], 3600), "a failure whose extent is unknown");
+    }
+
+    #[test]
+    fn a_meeting_that_runs_speaks_of_a_loss_by_its_length_and_never_by_its_share() {
+        let losses = Losses::default();
+        losses.record(Reason::Capture, 12_000, 14_000);
+        assert!(losses.partial() && !losses.large(), "two seconds at the start of a call");
+        losses.record(Reason::Queue, 60_000, 89_000);
+        assert!(losses.large(), "31 s in all");
+        let failed = Losses::default();
+        failed.record(Reason::Storage, 0, 0);
+        assert!(failed.large(), "a failure whose extent is unknown");
     }
 }

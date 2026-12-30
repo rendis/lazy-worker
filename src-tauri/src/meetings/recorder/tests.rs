@@ -526,8 +526,46 @@ fn missing_models_denied_permission_or_voice_enrollment_do_not_leave_phantom_mee
 }
 
 #[test]
+fn a_short_loss_is_kept_without_a_word_and_the_writer_ends_after_the_meeting_is_sealed() {
+    let f = fixture(fake::MeetingAudio::replay(&voice(2, 7), &[], Route::default(), 20, 1_000_000_000), Settings::default());
+    let (told, sealed) = std::sync::mpsc::channel();
+    let vault = f.vault.clone();
+    f.recorder.set_consumer(Arc::new(move |meeting, losses| {
+        losses.record(Reason::Capture, 100, 2_100);
+        let (sink, signals) = sync_channel(4096);
+        let (told, vault, meeting) = (told.clone(), vault.clone(), meeting.to_owned());
+        // It waits for each signal with the vault in its hands: an end that comes before the meeting is sealed finds nothing there.
+        std::thread::spawn(move || loop {
+            let mut over = false;
+            let _ = vault.edit_meta(&meeting, |meta| loop {
+                match signals.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Signal::Ended { .. }) => {
+                        let _ = told.send(meta.losses.len());
+                        return over = true;
+                    }
+                    Ok(_) => {}
+                    Err(error) => return over = error == std::sync::mpsc::RecvTimeoutError::Disconnected,
+                }
+            });
+            if over {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        });
+        Ok(sink)
+    }));
+    f.recorder.start_manual("microphone").unwrap();
+    wait_for("the loss", || f.recorder.recording().is_some_and(|r| r.first_loss_ms == Some(100)));
+    assert!(!f.recorder.recording().unwrap().partial);
+    f.recorder.stop_and_wait(crate::test_support::WAIT_BOUND);
+    assert_eq!(sealed.recv_timeout(crate::test_support::WAIT_BOUND).unwrap(), 1, "the losses and the length are sealed before the writer ends");
+    assert!(!f.host.warnings.lock().unwrap().contains(&"meetingIncomplete"));
+}
+
+#[test]
 fn a_stalled_capture_queue_marks_live_and_encrypted_history() {
-    let audio = fake::MeetingAudio::replay(&voice(2, 7), &[], Route::default(), 20, 1_000_000_000);
+    // More than the 30 s that are worth saying.
+    let audio = fake::MeetingAudio::replay(&voice(40, 7), &[], Route::default(), 20, 1_000_000_000);
     let f = fixture(audio, Settings::default());
     // A real bounded channel whose reader never consumes a frame.
     let (sink, _unread) = sync_channel(0);

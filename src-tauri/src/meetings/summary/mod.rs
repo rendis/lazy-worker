@@ -208,6 +208,13 @@ struct Live {
     status: Status,
 }
 
+impl Live {
+    /// The live work is over or about to be: the final summary comes next.
+    fn closing(&self) -> bool {
+        self.ended || self.improving
+    }
+}
+
 impl Default for Live {
     fn default() -> Self {
         Self {
@@ -581,10 +588,14 @@ impl Summaries {
     pub fn update(self: &Arc<Self>, meeting: &str) -> Result<(), Code> {
         let track = self.tracks.lock().unwrap().get(meeting).cloned().filter(|track| !track.state.lock().unwrap().finalized);
         if let Some(track) = track {
+            // "queued" is said before the worker can see the request: its answer always comes after, and is what stays.
+            if !track.state.lock().unwrap().closing() {
+                self.state(meeting, "running", "queued", None);
+            }
             let mut live = track.state.lock().unwrap();
             // The transcription ended (or its end pass runs): its worker writes the final summary next, which covers
             // everything. A request now would wait for a loop that is over and leave the view on "queued".
-            if live.ended || live.improving {
+            if live.closing() {
                 drop(live);
                 self.state(meeting, "running", "current", None);
                 return Ok(());
@@ -592,7 +603,6 @@ impl Summaries {
             live.request = true;
             drop(live);
             track.wake.notify_all();
-            self.state(meeting, "running", "queued", None);
             return Ok(());
         }
         self.finalize_again(meeting, None, Redo::SUMMARY)
@@ -798,6 +808,14 @@ impl Summaries {
                 track.state.lock().unwrap().last_summary = Instant::now();
             }
         }
+        // A request that came as the live work stopped: the final summary answers it, or nothing does (summaries off).
+        let unanswered = {
+            let mut state = track.state.lock().unwrap();
+            std::mem::take(&mut state.request) && !state.gone
+        };
+        if unanswered {
+            self.state(meeting, "running", "current", None);
+        }
         self.conclude(meeting, track);
         if track.state.lock().unwrap().resumed {
             self.busy.lock().unwrap().remove(meeting);
@@ -853,8 +871,8 @@ impl Summaries {
     }
 
     /// The final summary, its title and the classification, from the live text that the vault holds now (whole: the end pass
-    /// has not replaced it yet, or there is none). Only the person may ask for a summary of partial evidence, and earlier
-    /// notes stay as they are.
+    /// has not replaced it yet, or there is none). Only the person may ask for a summary of a meeting that lost enough to say
+    /// so (`losses::worth_note`), and earlier notes stay as they are.
     fn conclude(&self, meeting: &str, track: &Track) {
         let (pending, resumed) = {
             let state = track.state.lock().unwrap();
@@ -884,7 +902,7 @@ impl Summaries {
             let incomplete = {
                 let mut state = track.state.lock().unwrap();
                 // The recording sealed its losses before its end pass (`Transcription::improve`).
-                state.incomplete |= !read.losses.is_empty();
+                state.incomplete |= read.loss_note;
                 state.incomplete
             };
             if incomplete {
