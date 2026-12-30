@@ -970,6 +970,21 @@ async function run() {
         await waitSaved("Undo ends at what the page opened with", "copilot/claude-sonnet-5.5/medium/false");
         assert(await focus("undo").isDisabled(), "nothing left to undo");
       });
+      // Slides needs a small model of this device, whatever model reads them: turning it on asks for that model once. The
+      // sample refuses a second request for a model that downloads, as the app does.
+      await open("?meetings=models-missing", async p => {
+        await p.locator(".meetings-gear").click();
+        await p.locator("#meetings-settings-tab-summaries").click();
+        const slides = p.locator('.meetings-task-row:has([data-models-open="slides"]) input[type=checkbox]');
+        await slides.waitFor({ state: "attached", timeout: 5000 });
+        const saved = on => p.waitForFunction(wanted => JSON.parse(localStorage.getItem("lazy-worker-preview-preferences") ?? "{}").meetings?.sharedScreens === wanted, on, { timeout: 5000 });
+        for (const on of [false, true]) {
+          await slides.evaluate(input => input.click());
+          await saved(on);
+        }
+        await p.waitForTimeout(500);
+        assert(await p.getByText("already downloading").count() === 0, "turning Slides on does not say that its model is already downloading");
+      });
       // Everything ready: the strip is gone.
       await open("?meetings=models-ready", async p => {
         await p.waitForTimeout(600);

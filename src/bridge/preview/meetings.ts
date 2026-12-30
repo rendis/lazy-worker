@@ -316,6 +316,7 @@ if (previewModelsMissing) for (const kind of ["voices", "embedding"] as const) p
 
 export async function downloadMeetingModel(model: MeetingModelKind): Promise<void> {
   previewGate("downloadMeetingModel");
+  if (previewModel(model).status === "downloading") throw "meetingsModelBusy";
   previewModels[model].running = Date.now();
 }
 

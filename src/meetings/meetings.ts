@@ -98,18 +98,17 @@ export function mountMeetings(host: Host) {
 
   /** The shared screens switch starts the detector download or pauses it for later. */
   const change = (apply: (current: MeetingsSettings) => MeetingsSettings) => {
-    host.update(current => {
-      const next = apply(current);
-      if (current.sharedScreens !== next.sharedScreens) {
-        const status = state?.models.screens.status;
-        if (next.sharedScreens && (status === "missing" || status === "paused")) {
-          void desktop.downloadMeetingModel("screens").then(() => api.refresh()).catch(host.fail);
-        } else if (!next.sharedScreens && status === "downloading") {
-          void desktop.pauseMeetingModel("screens").then(() => api.refresh()).catch(host.fail);
-        }
-      }
-      return next;
-    });
+    // `host.update` applies the change over what shows and again over what is saved, so the model is asked for outside it.
+    const wanted = apply(settings).sharedScreens;
+    const turned = wanted !== settings.sharedScreens;
+    host.update(apply);
+    if (!turned) return;
+    const status = state?.models.screens.status;
+    if (wanted && (status === "missing" || status === "paused")) {
+      void desktop.downloadMeetingModel("screens").then(() => api.refresh()).catch(host.fail);
+    } else if (!wanted && status === "downloading") {
+      void desktop.pauseMeetingModel("screens").then(() => api.refresh()).catch(host.fail);
+    }
   };
 
   // --- Pieces of a row -----------------------------------------------------------------------------------------------
