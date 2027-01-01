@@ -58,3 +58,9 @@
 
 /* When this tool turns off by itself: one line under the title of the session. */
 .awake-card .awake-ends { margin: -2px 0 6px; font-size: 13.5px; }
+
+/* The ranges of the schedule: a row for each, and a quieter one for the break before the next. */
+.schedule-range-times { display: flex; align-items: center; gap: 8px; }
+.awake-card .schedule-break { min-height: 40px; padding-block: 6px; }
+.awake-card .schedule-break .setting-label { color: var(--secondary); }
+.schedule-range-add { padding: 10px 2px; border-bottom: 1px solid var(--hairline); }

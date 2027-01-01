@@ -270,12 +270,8 @@
                   <div id="activity-run-for">
                     <!-- The content of the Schedule option of Run for. -->
                     <form class="schedule-form" id="schedule-form" data-label="schedule" aria-label="Daily schedule" novalidate>
-                      <div data-ui="settingRow" data-ui-icon="sunrise" data-ui-words="start" data-ui-for="start">
-                        <input data-ui="field" type="time" id="start" value="09:00" required />
-                      </div>
-                      <div data-ui="settingRow" data-ui-icon="sunset" data-ui-words="end" data-ui-for="end">
-                        <input data-ui="field" type="time" id="end" value="17:00" required />
-                      </div>
+                      <!-- One row for each range, and the breaks between them (`src/awake/schedule-ranges.ts`). -->
+                      <div id="schedule-ranges"></div>
                       <p class="schedule-description"><span id="schedule-state" class="schedule-state" role="status"></span> <span id="schedule-description" data-text="scheduleDescription"></span></p>
                     </form>
                   </div>

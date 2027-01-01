@@ -68,16 +68,18 @@ function previewCaffeinateError(settings: CaffeinateSettings): string | null {
   return previewRunError(settings);
 }
 
-/** The seconds a session of `run` lasts in a preview. A process runs until stopped there, and a schedule until its end. */
+/** The seconds a session of `run` lasts in a preview. A process runs until stopped there, and a schedule until its next end. */
 function previewRunSeconds(run: RunFor, schedule: Preferences["schedule"]): number | null {
   if (run.mode === "timer") return run.seconds;
   if (run.mode !== "schedule") return null;
-  const [hours, minutes] = schedule.end.split(":").map(Number);
   const now = new Date();
-  const end = new Date(now);
-  end.setHours(hours, minutes, 0, 0);
-  if (end <= now) end.setDate(end.getDate() + 1);
-  return Math.round((end.getTime() - now.getTime()) / 1000);
+  return Math.min(...[schedule, ...(schedule.more ?? [])].map(range => {
+    const [hours, minutes] = range.end.split(":").map(Number);
+    const end = new Date(now);
+    end.setHours(hours, minutes, 0, 0);
+    if (end <= now) end.setDate(end.getDate() + 1);
+    return Math.round((end.getTime() - now.getTime()) / 1000);
+  }));
 }
 
 function setPreviewActive(id: ToolId, active: boolean, preferences: Preferences): void {

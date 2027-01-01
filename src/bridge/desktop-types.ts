@@ -5,6 +5,11 @@ import { type LiveItem, type LiveRecording, type MeetingLoss, type LiveSegment, 
 import { system } from "./system";
 import { type ToolId } from "./tools";
 
+/** One stretch of the day, as `HH:MM`. It passes midnight when `end` comes first. */
+export type TimeRange = { start: string; end: string };
+/** When Activity runs each day. `start` and `end` are the first range; `more` has the others, and an older version sends none. */
+export type Schedule = TimeRange & { enabled: boolean; more?: TimeRange[] };
+
 export type Theme = "system" | "light" | "dark";
 /** How long a tool runs (`RunFor` in `src-tauri/src/run_for.rs`). `seconds` and `pid` stay while another mode is chosen. */
 export type RunMode = "untilStopped" | "timer" | "process" | "schedule";
@@ -376,7 +381,7 @@ export type Preferences = {
   theme: Theme;
   /** How long Activity runs. In Schedule mode `schedule.enabled` is on. */
   activityRun: RunFor;
-  schedule: { enabled: boolean; start: string; end: string };
+  schedule: Schedule;
   quickStart: Record<ToolId, boolean>;
   startToolsOnLaunch: boolean;
   caffeinate: CaffeinateSettings;
@@ -963,7 +968,7 @@ export const defaults: Preferences = {
   language: "system",
   theme: "system",
   activityRun: { mode: "timer", seconds: 900, pid: null },
-  schedule: { enabled: false, start: "09:00", end: "17:00" },
+  schedule: { enabled: false, start: "09:00", end: "17:00", more: [] },
   quickStart: { activity: false, caffeinate: false, proxy: false, meetings: false },
   startToolsOnLaunch: true,
   hideWhileSharing: true,

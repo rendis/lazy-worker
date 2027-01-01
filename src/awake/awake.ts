@@ -10,6 +10,7 @@ import { copyButton } from "../ui/ui";
 import type { ToolId } from "../bridge/tools";
 import { askPermission } from "../ui/permission";
 import { reducedMotion } from "../ui/motion";
+import { mountScheduleRanges } from "./schedule-ranges";
 
 /** The places of a view that a notice can name, as far as Awake uses them. */
 type AwakeTarget = "activity" | "caffeinate";
@@ -80,8 +81,7 @@ export function mountAwake(host: AwakeHost) {
   const activityAwakeChoices = activityAwake.querySelectorAll<HTMLInputElement>("input");
   const activityPower = element<HTMLButtonElement>("power");
   const scheduleState = element("schedule-state");
-  const start = element<HTMLInputElement>("start");
-  const end = element<HTMLInputElement>("end");
+  const ranges = mountScheduleRanges({ host: element("schedule-ranges"), translate: host.translate, onChange: saveSchedule });
 
   const caffeinateCopy = copyButton({
     label: messages.en.copyCommand, attributes: { "data-label": "copyCommand", id: "caffeinate-copy" },
@@ -157,18 +157,18 @@ export function mountAwake(host: AwakeHost) {
     void chooseLid((event.target as HTMLInputElement).value as LidMode);
   });
 
-  /** Saves the start and end of the schedule as they change. Two equal times say so under Activity and wait. */
+  /** Saves the ranges of the schedule as they change. A range with two equal times says so under Activity and waits. */
   function saveSchedule(): void {
-    if (!start.value || !end.value) return;
+    const [first, ...more] = ranges.read();
+    if ([first, ...more].some(range => !range.start || !range.end)) return;
     host.clearFeedback("activity");
-    if (start.value === end.value) {
+    if ([first, ...more].some(range => range.start === range.end)) {
       host.setFeedback("activity", "invalidSchedule");
       host.reopenFeedback("activity");
       host.renderFeedback();
       return;
     }
-    const times = { start: start.value, end: end.value };
-    host.change("schedule", current => ({ ...current, schedule: { ...current.schedule, ...times } }));
+    host.change("schedule", current => ({ ...current, schedule: { ...current.schedule, ...first, more } }));
   }
 
   /** Saves Run for of Activity shortly after an edit, so typing a duration sends one change. A field still empty waits. */
@@ -269,7 +269,6 @@ export function mountAwake(host: AwakeHost) {
     setCollapse(collapse, open);
   }
 
-  for (const field of [start, end]) field.addEventListener("change", saveSchedule);
   scheduleForm.addEventListener("submit", event => event.preventDefault());
   caffeinate.onChange(queueCaffeinateAutosave);
   activityAwake.addEventListener("input", event => {
@@ -297,8 +296,7 @@ export function mountAwake(host: AwakeHost) {
         const editing = control.root.contains(document.activeElement);
         if (!editing && JSON.stringify({ ...shown, ...preferences.activityRun }) !== JSON.stringify(shown)) control.set(preferences.activityRun);
       }
-      if (document.activeElement !== start) start.value = preferences.schedule.start;
-      if (document.activeElement !== end) end.value = preferences.schedule.end;
+      ranges.show([preferences.schedule, ...(preferences.schedule.more ?? [])]);
     },
     /** Turns the forms on or off with the state of the tools. */
     renderControls(unavailable: boolean): void {
@@ -308,7 +306,7 @@ export function mountAwake(host: AwakeHost) {
       }
       const disabled = unavailable || !statuses.activity.supported;
       activityRun.setDisabled(disabled);
-      for (const field of [start, end]) setDisabled(field, disabled);
+      ranges.setDisabled(disabled);
       const schedule = host.preferences().activityRun.mode === "schedule";
       if (schedule) setAttribute(activityPower, "aria-describedby", "schedule-description");
       else activityPower.removeAttribute("aria-describedby");
@@ -319,6 +317,7 @@ export function mountAwake(host: AwakeHost) {
     retranslate(): void {
       activityPower.removeAttribute("aria-labelledby");
       setAttribute(activityPower, "aria-label", host.translate("activitySession"));
+      ranges.retranslate();
       renderLid();
     },
     refreshLid,

@@ -162,11 +162,30 @@ pub enum ActivityAwake {
     Always,
 }
 
+/// One stretch of the day, from `start` until just before `end`. It passes midnight when `end` comes first.
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+pub struct TimeRange {
+    pub start: String,
+    pub end: String,
+}
+
+/// The two times of a range, or nothing when one cannot be read or both are the same.
+fn times(start: &str, end: &str) -> Option<(NaiveTime, NaiveTime)> {
+    let start = NaiveTime::parse_from_str(start, "%H:%M").ok()?;
+    let end = NaiveTime::parse_from_str(end, "%H:%M").ok()?;
+    (start != end).then_some((start, end))
+}
+
+/// The times of the day when Activity runs. Between two ranges, such as a lunch break, it rests.
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct Schedule {
     pub enabled: bool,
+    /// The first range stays in these two fields, where older versions read their only one.
     pub start: String,
     pub end: String,
+    /// The other ranges of the day.
+    #[serde(default)]
+    pub more: Vec<TimeRange>,
 }
 
 impl Default for Schedule {
@@ -175,40 +194,44 @@ impl Default for Schedule {
             enabled: false,
             start: "09:00".into(),
             end: "17:00".into(),
+            more: Vec::new(),
         }
     }
 }
 
 impl Schedule {
-    fn bounds(&self) -> Option<(NaiveTime, NaiveTime)> {
-        let start = NaiveTime::parse_from_str(&self.start, "%H:%M").ok()?;
-        let end = NaiveTime::parse_from_str(&self.end, "%H:%M").ok()?;
-        if start == end {
-            return None;
-        }
-        Some((start, end))
+    /// How many ranges a day holds. The page offers no more (`MAX_RANGES` in `src/awake/schedule-ranges.ts`).
+    const MAX_RANGES: usize = 6;
+
+    fn ranges(&self) -> impl Iterator<Item = Option<(NaiveTime, NaiveTime)>> + '_ {
+        std::iter::once(times(&self.start, &self.end)).chain(self.more.iter().map(|range| times(&range.start, &range.end)))
     }
 
-    /// How long from `now` until the end time comes next, today or tomorrow.
+    fn valid(&self) -> bool {
+        self.more.len() < Self::MAX_RANGES && self.ranges().all(|range| range.is_some())
+    }
+
+    /// How long from `now` until the next end time of any range, today or tomorrow.
     pub fn until_end(&self, now: NaiveTime) -> Option<std::time::Duration> {
-        let (_, end) = self.bounds()?;
-        let seconds = (end - now).num_seconds().rem_euclid(86_400);
-        let seconds = if seconds == 0 { 86_400 } else { seconds };
-        Some(std::time::Duration::from_secs(seconds as u64))
+        self.ranges()
+            .flatten()
+            .map(|(_, end)| match (end - now).num_seconds().rem_euclid(86_400) {
+                0 => 86_400,
+                seconds => seconds,
+            })
+            .min()
+            .map(|seconds| std::time::Duration::from_secs(seconds as u64))
     }
 
     pub fn contains(&self, now: NaiveTime) -> bool {
-        if !self.enabled {
-            return false;
-        }
-        let Some((start, end)) = self.bounds() else {
-            return false;
-        };
-        if start < end {
-            now >= start && now < end
-        } else {
-            now >= start || now < end
-        }
+        self.enabled
+            && self.ranges().flatten().any(|(start, end)| {
+                if start < end {
+                    now >= start && now < end
+                } else {
+                    now >= start || now < end
+                }
+            })
     }
 }
 
@@ -580,7 +603,7 @@ pub fn prepare(directory: &Path) -> io::Result<()> {
 }
 
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> {
-    if preferences.schedule.bounds().is_none() || preferences.schedule.enabled != (preferences.activity_run.mode == RunMode::Schedule) {
+    if !preferences.schedule.valid() || preferences.schedule.enabled != (preferences.activity_run.mode == RunMode::Schedule) {
         return Err("invalidSchedule");
     }
 
@@ -1216,11 +1239,52 @@ mod tests {
             enabled: true,
             start: "22:00".into(),
             end: "06:00".into(),
+            more: Vec::new(),
         };
         assert!(schedule.contains(time(22, 0)));
         assert!(schedule.contains(time(5, 59)));
         assert!(!schedule.contains(time(6, 0)));
         assert!(!schedule.contains(time(12, 0)));
+    }
+
+    /// A working day with a lunch break: 9:00 to 13:00 and 14:00 to 18:00.
+    fn day_with_a_break() -> Schedule {
+        Schedule {
+            enabled: true,
+            end: "13:00".into(),
+            more: vec![TimeRange { start: "14:00".into(), end: "18:00".into() }],
+            ..Schedule::default()
+        }
+    }
+
+    #[test]
+    fn a_schedule_rests_between_its_ranges() {
+        let mut schedule = day_with_a_break();
+        for (hour, minute, on) in [(8, 59, false), (9, 0, true), (12, 59, true), (13, 0, false), (13, 59, false), (14, 0, true), (17, 59, true), (18, 0, false)] {
+            assert_eq!(schedule.contains(time(hour, minute)), on, "{hour}:{minute}");
+        }
+        schedule.enabled = false;
+        assert!(!schedule.contains(time(10, 0)));
+    }
+
+    #[test]
+    fn the_next_end_is_the_one_of_the_nearest_range() {
+        let schedule = day_with_a_break();
+        assert_eq!(schedule.until_end(time(12, 0)), Some(std::time::Duration::from_secs(3600)));
+        assert_eq!(schedule.until_end(time(13, 0)), Some(std::time::Duration::from_secs(5 * 3600)));
+        assert_eq!(schedule.until_end(time(19, 0)), Some(std::time::Duration::from_secs(18 * 3600)));
+    }
+
+    #[test]
+    fn every_range_of_a_schedule_is_checked_and_an_old_one_has_a_single_range() {
+        let mut schedule = day_with_a_break();
+        assert!(schedule.valid());
+        schedule.more[0].end = "14:00".into();
+        assert!(!schedule.valid());
+        schedule.more = vec![TimeRange { start: "14:00".into(), end: "18:00".into() }; Schedule::MAX_RANGES];
+        assert!(!schedule.valid());
+        let old: Schedule = serde_json::from_str(r#"{"enabled":true,"start":"08:30","end":"18:00"}"#).unwrap();
+        assert!(old.valid() && old.more.is_empty() && old.contains(time(13, 30)));
     }
 
     #[test]

@@ -156,13 +156,13 @@ Keep using your AI coding tools cleanly across work and personal Macs without du
 Two focused macOS power tools grouped under one view — each with its own timer, power switch, and Turn on at open toggle.
 
 - **Keep awake:** wraps macOS `caffeinate` for charger-only or battery operation, optional screen-on and external-disk awake, closed-lid awake (admin-authorized once, auto-restored when stopped), and automatic stop on timer or when a chosen PID/app exits.
-- **Appear active:** nudges the pointer briefly after 45 seconds of inactivity (waiting whenever you type or move the mouse, never recording keystrokes), with timer, process tracking, or daily schedules that can span midnight.
+- **Appear active:** nudges the pointer briefly after 45 seconds of inactivity (waiting whenever you type or move the mouse, never recording keystrokes), with timer, process tracking, or daily schedules with several time ranges (a lunch break in between, or a range past midnight).
 
 <details>
 <summary>Full Awake capability list</summary>
 
 - **Keep awake:** keeps the Mac awake on charger or always, can keep the display and external disks awake, can wake the screen on start, shows the exact command under Advanced, supports closed-lid sleep prevention (never, on charger, or always) while preserving pre-existing system settings, and auto-applies changes to a running session.
-- **Appear active:** moves the pointer at most once every 45 seconds of idle time, waits while you actively use the Mac, keeps the Mac awake while running, supports timers, process-exit tracking (pick from list or enter PID), and daily schedules (including overnight schedules). Requires Accessibility permission; records no keystrokes.
+- **Appear active:** moves the pointer at most once every 45 seconds of idle time, waits while you actively use the Mac, keeps the Mac awake while running, supports timers, process-exit tracking (pick from list or enter PID), and daily schedules with several time ranges (including overnight ones). Requires Accessibility permission; records no keystrokes.
 
 </details>
 

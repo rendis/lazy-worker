@@ -370,6 +370,7 @@ mod tests {
             end: (now + chrono::Duration::hours(1))
                 .format("%H:%M")
                 .to_string(),
+            more: Vec::new(),
         };
         activity.save_preferences(preferences.clone()).unwrap();
         assert_eq!(activity.status().mode, "scheduled");
@@ -492,6 +493,31 @@ mod tests {
         activity.save_preferences(preferences).unwrap();
         assert!(!activity.preferences().schedule.enabled);
         assert_eq!(activity.status().seconds_left, None);
+    }
+
+    #[test]
+    fn a_schedule_rests_in_the_break_between_two_ranges_and_starts_again_after_it() {
+        let mut activity = activity("schedule-break");
+        let now = Local::now().time();
+        let at = |minutes| (now + chrono::Duration::minutes(minutes)).format("%H:%M").to_string();
+        let range = |start, end| preferences::TimeRange { start: at(start), end: at(end) };
+        let mut preferences = activity.preferences();
+        preferences.activity_run.mode = RunMode::Schedule;
+        // Now is in the break: the first range ended an hour ago, and the next one starts in an hour.
+        (preferences.schedule.start, preferences.schedule.end) = (at(-180), at(-60));
+        preferences.schedule.more = vec![range(60, 180)];
+        activity.save_preferences(preferences.clone()).unwrap();
+        assert_eq!(activity.status().mode, "off");
+        assert_eq!(held(), []);
+        // The second range arrives, and the break after it.
+        preferences.schedule.more = vec![range(-30, 180)];
+        activity.save_preferences(preferences.clone()).unwrap();
+        assert_eq!(activity.status().mode, "scheduled");
+        assert_eq!(held().len(), 1);
+        preferences.schedule.more = vec![range(-30, -10), range(60, 180)];
+        activity.save_preferences(preferences).unwrap();
+        assert_eq!(activity.status().mode, "off");
+        assert_eq!(held(), []);
     }
 
     #[test]

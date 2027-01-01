@@ -1601,6 +1601,19 @@ async function run() {
     await expectEnergy("always", true, "-i -d");
     await awakePage.locator('[data-tool-card="activity"] [data-tool-power="activity"]').scrollIntoViewIfNeeded();
     assert(await awakePage.locator('[data-tool-card="activity"] [data-tool-power="activity"]').isVisible(), "Appear active card is not on the page");
+    // A schedule with a lunch break: two ranges, the break between them, and both back after a reload.
+    await awakePage.locator("#activity-run-mode-schedule").click({ force: true });
+    await awakePage.locator("#schedule-ranges input").nth(1).fill("13:00");
+    await awakePage.locator("#schedule-range-add").click();
+    await awakePage.waitForFunction(() => JSON.parse(localStorage.getItem("lazy-worker-preview-preferences") ?? "{}").schedule?.more?.length === 1, null, { timeout: 5000 });
+    await awakePage.reload();
+    await waitForBoot(awakePage);
+    await awakePage.locator('.sidebar [data-section="awake"]').click();
+    await awakePage.locator("#schedule-range-add").waitFor({ state: "visible", timeout: 5000 });
+    const ranges = await awakePage.locator("#schedule-ranges input").evaluateAll(fields => fields.map(field => field.value).join(" "));
+    assert(ranges === "09:00 13:00 14:00 18:00", `the schedule should keep its two ranges, got ${ranges}`);
+    assert(await awakePage.locator(".schedule-range .collapse[data-open]").count() === 1, "one break shows between two ranges");
+    await checkNoHorizontalOverflow(awakePage, "awake with a schedule of two ranges");
     await awakePage.locator("#caffeinate-run-mode-timer").click({ force: true });
     await awakePage.locator("#caffeinate-run-preset-3600").click({ force: true });
     await awakePage.waitForTimeout(200);
