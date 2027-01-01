@@ -55,7 +55,7 @@ fn two_people_who_speak_each_their_language_in_short_turns_keep_it() {
     };
     let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).unwrap();
     let turns = |name| -> Vec<Vec<f32>> {
-        clip(name).0.chunks_exact(SAMPLE_RATE as usize * 5 / 2).map(<[f32]>::to_vec).collect()
+        clip(name).0.as_chunks::<{ SAMPLE_RATE as usize * 5 / 2 }>().0.iter().map(|part| part.to_vec()).collect()
     };
     let (spanish, english) = (turns("smoke-es"), turns("smoke-en"));
     let mut heard = Vec::new();
