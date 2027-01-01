@@ -8,6 +8,7 @@ pub mod console;
 pub mod device_info;
 mod documents;
 mod discovery;
+mod echo;
 pub mod files;
 mod frames;
 mod global_shortcut;
@@ -15,6 +16,7 @@ pub mod identity;
 pub mod jobs;
 mod launcher_window;
 pub mod login_item;
+pub mod meeting_audio;
 pub mod meeting_window;
 pub mod memory_stream;
 mod notifier;
@@ -81,6 +83,7 @@ pub fn system() -> System {
         login_item: login_item::adapter(),
         global_shortcut: global_shortcut::adapter(),
         launcher_window: launcher_window::adapter(),
+        meeting_audio: meeting_audio::adapter(),
         floating_window: meeting_window::adapter(),
         verification: verification::adapter(),
         whiteboard_host: whiteboard_host::adapter(),

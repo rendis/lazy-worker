@@ -15,7 +15,7 @@ pub struct KnownApp {
     pub key: &'static str,
     /// What the person calls it.
     pub name: &'static str,
-    /// Its application ids: the bundles of macOS, and on Linux the program and the id of its Flatpak. A process of the
+    /// Its application ids: the bundles of macOS, on Linux the program and the id of its Flatpak, and the program of Windows. A process of the
     /// program has one of them, or one that starts with it and a dot.
     pub apps: &'static [&'static str],
     /// A browser gives all its audio as one, so the whole of it is heard and the question says so.
@@ -45,19 +45,19 @@ const fn browser(key: &'static str, name: &'static str, apps: &'static [&'static
 
 /// Programs first, then browsers: a call in Zoom while Chrome has a page open names Zoom.
 pub static KNOWN: &[KnownApp] = &[
-    meeting_app("zoom", "Zoom", &["us.zoom.xos", "zoom", "ZoomWebviewHost", "us.zoom.Zoom"]),
-    KnownApp { names_calls: true, ..meeting_app("teams", "Microsoft Teams", &["com.microsoft.teams2", "com.microsoft.teams", "teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux"]) },
+    meeting_app("zoom", "Zoom", &["us.zoom.xos", "zoom", "ZoomWebviewHost", "us.zoom.Zoom", "Zoom"]),
+    KnownApp { names_calls: true, ..meeting_app("teams", "Microsoft Teams", &["com.microsoft.teams2", "com.microsoft.teams", "teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux", "ms-teams", "Teams"]) },
     app("webex", "Webex", &["Cisco-Systems.Spark", "com.webex.meetingmanager", "CiscoCollabHost"]),
     app("slack", "Slack", &["com.tinyspeck.slackmacgap", "slack", "com.slack.Slack"]),
     app("discord", "Discord", &["com.hnc.Discord", "Discord", "com.discordapp.Discord"]),
     app("facetime", "FaceTime", &["com.apple.FaceTime"]),
-    app("skype", "Skype", &["com.skype.skype"]),
+    app("skype", "Skype", &["com.skype.skype", "Skype"]),
     browser("chrome", "Chrome", &["com.google.Chrome", "chrome", "chromium", "org.chromium.Chromium"]),
     browser("safari", "Safari", &["com.apple.Safari", "com.apple.WebKit.GPU"]),
     browser("firefox", "Firefox", &["org.mozilla.firefox", "firefox", "firefox-bin", "firefox-esr"]),
     browser("edge", "Edge", &["com.microsoft.edgemac", "msedge", "com.microsoft.Edge"]),
     browser("brave", "Brave", &["com.brave.Browser", "brave"]),
-    browser("arc", "Arc", &["company.thebrowser.Browser"]),
+    browser("arc", "Arc", &["company.thebrowser.Browser", "Arc"]),
     browser("opera", "Opera", &["com.operasoftware.Opera", "opera", "com.opera.Opera"]),
     browser("vivaldi", "Vivaldi", &["com.vivaldi.Vivaldi", "vivaldi-bin"]),
 ];
