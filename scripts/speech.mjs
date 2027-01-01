@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 // The speech benchmark of Meetings (dev only; nothing here ships). It runs the real speech helper on the same audio under
-// different decoder and chunker settings and prints the word error rate overall and on short words, greetings and names.
+// different chunker settings and prints the word error rate overall and on short words, greetings and names.
 // The test is `speech_bench` (src-tauri/src/meetings/transcribe/speech_bench.rs); this script prepares its input.
 //
 //   npm run test:speech                         the synthetic Spanish call (say voices), every configuration
 //   npm run test:speech -- --dir <folder>       your own audio: name.wav + name.txt (or name.you.wav / name.others.wav)
-//   npm run test:speech -- --configs A,O,R+F    only these (A app defaults; O old utterance
-//                                               cuts and greedy; R end-of-meeting pass; B longer chunks, C previous
-//                                               text, D beam 5, H greedy, K beam 3, E language per stretch, F names;
-//                                               "best" combines)
+//   npm run test:speech -- --configs A,O,R+E    only these (A app defaults; O old utterance
+//                                               cuts; R end-of-meeting pass; B longer chunks; E language
+//                                               per stretch)
 //   npm run test:speech -- --names "Hugo Luis,Jimmy,Petra"
 //   npm run test:speech -- --lang es            one language instead of Spanish/English (default auto)
 //   npm run speech:synth                        only makes the synthetic call

@@ -6,6 +6,7 @@ import { collapse, fill, h, icon, labels, setText } from "../ui/dom";
 import { setHidden } from "../ui/motion";
 import { actionButton, confirmCard, iconButton, notice, progressBar } from "../ui/ui";
 import { canRecord, needs, progressOf } from "./meeting-readiness";
+import { claudeAsk } from "./meeting-roles";
 
 /** The person closed the line that says nobody writes the summaries: a dot on Meetings in the sidebar says it from then on. */
 const ENGINE_NOTICE_CLOSED = "meetings.engineNoticeClosed";
@@ -18,6 +19,8 @@ type Host = {
   state(): MeetingsState | undefined;
   /** What keeps the summaries from working now, apart from a model. */
   engineProblem(): Message | undefined;
+  /** Installs or signs in to Claude Code, whose session ended. */
+  connectClaude(from: HTMLElement): void;
   /** Whether the strip may show at all: this device supports Meetings, it is its own person at it, and the library is open. */
   shown(): boolean;
   /** Opens the list of who writes the summaries, the one place where that is chosen. */
@@ -77,12 +80,15 @@ export function mountBanner(host: Host) {
   // The one choice that waits for the person.
   const summariesText = h("span");
   const choose = actionButton({ icon: "sparkles", label: bind(h("span"), "prepChoose") });
+  const connectWords = h("span");
+  const connect = actionButton({ icon: "log-in", label: connectWords, onClick: () => host.connectClaude(connect) });
   // Nobody writes the summaries yet: the line closes, and the sidebar keeps a quiet dot. A problem of the engine stays.
   const close = iconButton({ icon: "x", label: t("prepCloseEngine"), onClick: () => {
     localStorage.setItem(ENGINE_NOTICE_CLOSED, "closed");
     host.closed();
   } });
-  const second = collapse(notice({ icon: "sparkles", role: "status", text: summariesText, action: h("span", { class: "meetings-prep-end" }, choose, close.root) }));
+  const summariesEnd = h("span", { class: "meetings-prep-end" }, choose, close.root);
+  const second = collapse(notice({ icon: "sparkles", role: "status", text: summariesText, action: summariesEnd }));
   second.root.classList.add("meetings-prep-summaries");
 
   // The device that Meetings leaves through is away: the work waits, and one button, asked at the button, leaves here instead.
@@ -166,6 +172,11 @@ export function mountBanner(host: Host) {
     second.set(summaries);
     const problem = host.engineProblem();
     setText(summariesText, t(problem ?? "prepSummaries"));
+    const claude = claudeAsk(problem);
+    setText(connectWords, t(claude ?? "meetingsPlanSignIn"));
+    // One button at a time: what the line asks for.
+    const [shown, other] = claude ? [connect, choose] : [choose, connect];
+    if (other.parentElement === summariesEnd) other.replaceWith(shown);
     setHidden(close.root, problem !== undefined);
   }
 

@@ -354,7 +354,7 @@ impl Meetings {
 
     pub fn state(&self) -> State {
         let support = self.support.support();
-        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), held: self.held(), prompt: self.recorder.prompt(), models: self.models.state(), plans: self.engines.plans().state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: self.engines.suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
+        State { supported: support.is_supported(), reason: support.reason(), detecting: self.detecting_since().is_some(), recording: self.recording(), held: self.held(), prompt: self.recorder.prompt(), models: self.models.state(), plans: self.engines.plans_state(), vault: self.vault.state(), summary_instructions: summary::DEFAULT_INSTRUCTIONS, suggested: self.engines.suggested(), microphone: microphone(self.audio.microphone_access()), screen_recording: self.screen.screen_allowed() }
     }
 }
 
@@ -451,7 +451,7 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             Ok(Value::Null)
         }
         SetMeetingEngine { role, profile } => {
-            profile.engine.validate()?;
+            profile.engine.validate_for(role)?;
             save(controller, |current| *current.profile_mut(role) = profile)?;
             // The meetings that waited for an engine get their summaries now, with no lock of the app held.
             if role == settings::Role::Summary {
@@ -535,8 +535,23 @@ pub fn run(request: Request, controller: &Controller, remote: bool) -> Result<Va
             for plan in [settings::Plan::Chatgpt, settings::Plan::Copilot] {
                 engines.read_usage(plan, std::time::Duration::from_secs(60));
             }
-            json(engines.plans().state())
+            engines.watch_claude();
+            json(engines.plans_state())
         }
+        CheckMeetingClaude => {
+            let (engines, summaries) = {
+                let tools = controller.lock().map_err(crate::journal::because("workerUnavailable"))?;
+                (tools.meetings.engines(), tools.meetings.summaries())
+            };
+            let before = engines.claude().state().signed_in;
+            if engines.claude().check(std::time::Duration::ZERO).signed_in && !before {
+                // The summaries that waited for the session are written now.
+                std::thread::spawn(move || summaries.resume());
+            }
+            json(engines.plans_state())
+        }
+        // The session of Claude Code belongs to the person's own program: the app never ends it.
+        SignOutMeetingPlan { plan: settings::Plan::Claude } => Err("badRequest"),
         SignOutMeetingPlan { plan } => {
             controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines().plans().sign_out(plan);
             Ok(Value::Null)
@@ -1024,7 +1039,7 @@ fn passes_shut(request: &Request, running: Option<&str>) -> bool {
         GetMeetingsState | OpenMeetingAudioSettings | GetMeetingSources | StartMeetingRecording { .. } | StopMeetingRecording | PauseMeetingRecording { .. }
         | ResumeMeetingRecording { .. } | AnswerMeetingPrompt { .. } | SaveMeetingsSettings { .. } | SetMeetingEngine { .. } | SetMeetingLiveFormat { .. }
         | SetMeetingAutoOrganize { .. } | TestMeetingEngine { .. } | StartMeetingPlanSignIn { .. } | CancelMeetingPlanSignIn
-        | PollMeetingPlanSignIn | RefreshMeetingPlanUsage | SignOutMeetingPlan { .. } | ListMeetingModels { .. } | GetMeetingBalance { .. }
+        | PollMeetingPlanSignIn | RefreshMeetingPlanUsage | CheckMeetingClaude | SignOutMeetingPlan { .. } | ListMeetingModels { .. } | GetMeetingBalance { .. }
         | DownloadMeetingModel { .. } | PauseMeetingModel { .. } | CancelMeetingModel { .. } | DeleteMeetingModel { .. } | UnlockMeetings | LockMeetings
         // These two prove the person themselves, or hold the recovery phrase.
         | CreateMeetingRecoveryPhrase | RecoverMeetings { .. } => true,

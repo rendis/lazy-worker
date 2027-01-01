@@ -1,6 +1,9 @@
 use super::Calls;
 use crate::platform::{self, Code, Job, ProcessId, Run};
-use std::{io::Read, time::Duration};
+use std::{
+    io::{Read, Write},
+    time::Duration,
+};
 
 /// Records each run. Every job ends at once with exit code 0 and no output.
 #[derive(Default)]
@@ -13,6 +16,10 @@ struct Done(ProcessId);
 impl Job for Done {
     fn id(&self) -> ProcessId {
         self.0
+    }
+
+    fn input(&mut self) -> Option<Box<dyn Write + Send>> {
+        Some(Box::new(std::io::sink()))
     }
 
     fn output(&mut self) -> Option<Box<dyn Read + Send>> {

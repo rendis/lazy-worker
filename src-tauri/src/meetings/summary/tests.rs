@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     meetings::{
         capture::losses::{Loss, Reason},
-        engine::tests::{chat_reply, rig, Fake, Reply, Rig},
+        engine::{claude, tests::{chat_reply, rig, rig_with, Fake, Reply, Rig}},
         settings::{Effort, Engine as Choice, SummaryLanguage},
         vault::{Meta, Voices},
     },
@@ -26,17 +26,22 @@ struct Fixture {
     rig: Rig,
     summaries: Arc<Summaries>,
     vault: Arc<Vault>,
+    activity: Arc<fake::SessionActivity>,
     events: Arc<Mutex<Vec<Event>>>,
     warnings: Arc<Mutex<Vec<Code>>>,
     _folder: Folder,
 }
 
 fn fixture(answer: impl Fn(&[crate::meetings::engine::Part]) -> Result<String, Code> + Send + Sync + 'static) -> Fixture {
+    fixture_with(rig(Default::default(), answer))
+}
+
+fn fixture_with(rig: Rig) -> Fixture {
+    let activity = Arc::new(fake::SessionActivity::default());
     let folder = Folder(crate::test_support::fresh_path("lw-summary"));
     let system = fake::system();
-    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, system.session_activity));
+    let vault = Arc::new(Vault::new(folder.0.join("meetings"), system.secrets, system.verification, activity.clone()));
     vault.unlock(false).unwrap();
-    let rig = rig(Default::default(), answer);
     let summaries = Summaries::new(rig.engines.clone(), vault.clone());
     let settings = rig.settings.clone();
     summaries.set_settings(Arc::new(move || settings.lock().unwrap().clone()));
@@ -44,7 +49,7 @@ fn fixture(answer: impl Fn(&[crate::meetings::engine::Part]) -> Result<String, C
     let (sink, log) = (events.clone(), warnings.clone());
     summaries.set_events(Arc::new(move |event| sink.lock().unwrap().push(event)));
     summaries.set_warning(Arc::new(move |code| log.lock().unwrap().push(code)));
-    Fixture { rig, summaries, vault, events, warnings, _folder: folder }
+    Fixture { rig, summaries, vault, activity, events, warnings, _folder: folder }
 }
 
 /// The service of a provider server of Proxy, with a key, as the engine of the settings.
@@ -2017,6 +2022,121 @@ fn a_final_summary_that_could_not_leave_through_its_device_is_written_when_the_d
     wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "classify", state: "done", .. })));
     assert!(wait_until_removed(&f, &id));
     assert!(f.vault.read(&id).unwrap().summary.is_some());
+    assert!(f.vault.unfinished().unwrap().is_empty());
+}
+
+#[test]
+fn a_final_summary_waits_for_claude_code_to_be_signed_in_and_says_it_once() {
+    use crate::meetings::{engine::{claude::ClaudeState, SIGNED_OUT}, settings::Plan};
+    let f = fixture(|_| Ok("unused".into()));
+    {
+        let mut settings = f.rig.settings.lock().unwrap();
+        settings.summary.engine = Choice::Plan { plan: Plan::Claude, model: None };
+        settings.format_enabled = false;
+        settings.live_summary_seconds = 0;
+    }
+    let id = meeting(&f, &transcript());
+    f.vault.edit_meta(&id, |meta| meta.final_pending = true).unwrap();
+    let refused = |events: &[Event]| events.iter().filter(|e| matches!(e, Event::State { pass: "final", state: "failed", code: Some(SIGNED_OUT), .. })).count();
+    f.summaries.resume();
+    wait_for(&f, |events| refused(events) == 1);
+    assert!(wait_until_removed(&f, &id));
+    let waits = || f.vault.unfinished().unwrap().iter().any(|(meeting, _)| *meeting == id);
+    assert!(waits(), "it keeps its flag");
+    // While it is known to be signed out, nothing is tried.
+    f.summaries.resume();
+    assert!(f.summaries.tracks.lock().unwrap().is_empty());
+    // The person signed in: the next look tries again.
+    f.rig.engines.claude().pretend(ClaudeState { known: true, installed: true, signed_in: true, ..Default::default() });
+    f.summaries.resume();
+    wait_for(&f, |events| refused(events) == 2);
+    assert!(wait_until_removed(&f, &id) && waits());
+    assert!(f.warnings.lock().unwrap().is_empty(), "the banner is for the meeting that just ended");
+}
+
+/// Claude Code of the test as who writes the summaries, and `count` meetings that wait for theirs.
+fn waiting_for_claude(test: &str, count: usize, program: claude::tests::Program) -> (Fixture, Arc<claude::tests::Program>, Vec<String>) {
+    let (claude, program) = claude::tests::claude(test, true, program);
+    let f = fixture_with(rig_with(Default::default(), claude, |_| Err("unused")));
+    {
+        let mut settings = f.rig.settings.lock().unwrap();
+        settings.summary.engine = Choice::Plan { plan: crate::meetings::settings::Plan::Claude, model: None };
+        settings.format_enabled = false;
+        settings.live_summary_seconds = 0;
+    }
+    let meetings = (0..count)
+        .map(|_| {
+            let id = meeting(&f, &transcript());
+            f.vault.edit_meta(&id, |meta| meta.final_pending = true).unwrap();
+            id
+        })
+        .collect();
+    (f, program, meetings)
+}
+
+fn claude_writes(answer: &str) -> String {
+    serde_json::json!({"result": answer, "stop_reason": "end_turn"}).to_string()
+}
+
+#[test]
+fn the_summaries_in_line_for_claude_code_let_the_vault_lock_between_two() {
+    use crate::meetings::settings::Relock;
+    let turns = claude::tests::Turns::default();
+    let (f, program, meetings) = waiting_for_claude("in-line", 3, claude::tests::Program { answer: Mutex::new(claude_writes(ANSWER)), turns: Some(turns.clone()), ..Default::default() });
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+        while !done() {
+            assert!(std::time::Instant::now() < bound, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let left = || f.vault.unfinished().unwrap().len();
+    let at_work = || f.summaries.tracks.lock().unwrap().len();
+    f.summaries.resume();
+    f.summaries.resume();
+    until("the first one starts", &|| program.calls() == 1);
+    assert_eq!(at_work(), 1, "the others hold nothing");
+    // The screen locks while the first one is written: the vault waits for that one alone.
+    f.activity.locked.store(true, std::sync::atomic::Ordering::SeqCst);
+    f.vault.tick(true, Relock::ScreenLock);
+    assert!(!f.vault.is_locked() && f.vault.lock_waits());
+    claude::tests::allow(&turns, 100);
+    until("the first one ends", &|| at_work() == 0 && !f.vault.busy());
+    assert_eq!(left(), 2);
+    f.vault.tick(true, Relock::ScreenLock);
+    assert!(f.vault.is_locked() && !f.vault.lock_waits());
+    f.summaries.resume();
+    assert_eq!(at_work(), 0, "nothing starts in a locked vault");
+    // Once it opens, one look writes all the others, one after another.
+    f.activity.locked.store(false, std::sync::atomic::Ordering::SeqCst);
+    f.vault.unlock(false).unwrap();
+    f.summaries.resume();
+    until("the others follow", &|| left() == 0 && at_work() == 0);
+    assert!(meetings.iter().all(|id| f.vault.read(id).unwrap().summary.is_some()));
+}
+
+#[test]
+fn a_final_summary_waits_for_the_plan_of_claude_code_to_have_room_again() {
+    let spent = r#"{"is_error":true,"api_error_status":429,"terminal_reason":"api_error","result":"You've hit your limit · resets 2:42am"}"#;
+    let (f, program, _) = waiting_for_claude("no-room", 2, claude::tests::Program { answer: Mutex::new(spent.into()), ..Default::default() });
+    f.summaries.resume();
+    wait_for(&f, |events| events.iter().any(|e| matches!(e, Event::State { pass: "final", state: "failed", code: Some(LIMIT), .. })));
+    let idle = || f.summaries.tracks.lock().unwrap().is_empty();
+    let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+    while !idle() && std::time::Instant::now() < bound {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((f.vault.unfinished().unwrap().len(), program.calls()), (2, 1), "both keep their flag, and the second is not tried");
+    f.summaries.resume();
+    assert!(idle());
+    // Another model may have room of its own.
+    *program.answer.lock().unwrap() = claude_writes(ANSWER);
+    f.rig.settings.lock().unwrap().summary.engine = Choice::Plan { plan: crate::meetings::settings::Plan::Claude, model: Some("haiku".into()) };
+    f.summaries.resume();
+    let bound = std::time::Instant::now() + crate::test_support::WAIT_BOUND;
+    while !f.vault.unfinished().unwrap().is_empty() && std::time::Instant::now() < bound {
+        thread::sleep(Duration::from_millis(5));
+    }
     assert!(f.vault.unfinished().unwrap().is_empty());
 }
 

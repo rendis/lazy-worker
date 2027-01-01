@@ -2,11 +2,11 @@
 //! network, and talks in the bounded frames of `meetings-wire` (`helper_link`).
 
 use crate::platform::{
-    transcriber::{Heard, Language, Listening, ModelFiles, SpeechFiles, Transcriber, Tuning, Voice},
+    transcriber::{Heard, Language, Listening, ModelFiles, SpeechFiles, Transcriber, Voice},
     Code,
 };
 use super::helper_link::{Link, Program, Protocol, LOAD_FAILED};
-use meetings_wire::{encode_request, read_answer, write_frame, Answer, Face, Request, MODEL_FILES, REQUEST, SEPARATOR_MODE, TINY_MODE};
+use meetings_wire::{encode_request, read_answer, write_frame, Answer, Face, Request, MODEL_FILES, REQUEST, SEPARATOR_MODE, SPEECH_MODE};
 use std::{fs::File, sync::Arc, time::Duration};
 
 pub const FAILED: Code = "meetingsTranscribeFailed";
@@ -34,17 +34,16 @@ struct Helper;
 
 impl Transcriber for Helper {
     fn open(&self, files: ModelFiles) -> Result<Box<dyn Listening>, Code> {
-        let SpeechFiles { pack, vad, lid } = &files.speech;
-        let models: [&File; MODEL_FILES] = [pack, &files.voice_segmentation, &files.voice_embedding, &files.voice_activity, vad, lid];
-        let mode = if files.separator.is_some() { SEPARATOR_MODE } else { TINY_MODE };
+        let SpeechFiles { model, language } = &files.speech;
+        let models: [&File; MODEL_FILES] = [model, &files.voice_segmentation, &files.voice_embedding, &files.voice_activity, language];
+        let mode = if files.separator.is_some() { SEPARATOR_MODE } else { SPEECH_MODE };
         let link = start(mode, &models.into_iter().chain(&files.separator).collect::<Vec<_>>())?;
-        Ok(Box::new(Session { link, tuning: Tuning::FINAL }))
+        Ok(Box::new(Session { link }))
     }
 }
 
 struct Session {
     link: Link<Answer>,
-    tuning: Tuning,
 }
 
 /// The frame that asks the helper to end.
@@ -57,18 +56,14 @@ fn quit() -> Vec<u8> {
 }
 
 impl Listening for Session {
-    fn hear(&mut self, samples: &[f32], language: Language, voices: bool, prompt: &str) -> Result<Heard, Code> {
+    fn hear(&mut self, samples: &[f32], language: Language, source: u32, voices: bool) -> Result<Heard, Code> {
         // A helper that does not answer in time is killed by the link, and the caller opens a new session.
-        self.ask_heard(&Request::Transcribe { language, voices, prompt: prompt.to_owned(), tuning: self.tuning }, samples)
+        self.ask_heard(&Request::Transcribe { language, source, voices }, samples)
     }
 
-    fn hear_now(&mut self, samples: &[f32], language: Language, prompt: &str) -> Result<String, Code> {
-        let heard = self.ask_heard(&Request::Provisional { language, prompt: prompt.to_owned() }, samples)?;
+    fn hear_now(&mut self, samples: &[f32], language: Language, source: u32) -> Result<String, Code> {
+        let heard = self.ask_heard(&Request::Provisional { language, source }, samples)?;
         Ok(heard.phrases.iter().map(|phrase| phrase.text.as_str()).collect::<Vec<_>>().join(" "))
-    }
-
-    fn tune(&mut self, tuning: Tuning) {
-        self.tuning = tuning;
     }
 
     fn enroll(&mut self, samples: &[f32]) -> Result<Voice, Code> {

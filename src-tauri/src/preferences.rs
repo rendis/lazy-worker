@@ -492,7 +492,15 @@ fn read_tolerant(data: &[u8]) -> Result<Preferences, serde_json::Error> {
         .filter(|output| output.validate().is_ok());
     // And which desktop AI apps enforce opening through Lazy Worker (kept at root so older stable builds ignore it).
     let enforce_apps = saved.remove("proxyEnforceApps").and_then(|value| serde_json::from_value::<Vec<String>>(value).ok());
+    // And Claude Code as the engine of the summaries (older builds do not know that plan).
+    let claude = saved.remove("meetingClaude").and_then(|value| serde_json::from_value::<crate::meetings::settings::Engine>(value).ok());
     let mut preferences = read_parts(saved)?;
+    // An engine that the person chose since in an older build stands.
+    if let Some(claude) = claude.filter(|_| preferences.meetings.summary.engine == crate::meetings::settings::Engine::Unset) {
+        if claude.validate().is_ok() {
+            preferences.meetings.summary.engine = claude;
+        }
+    }
     if let Some(ids) = enforce_apps {
         for app in &mut preferences.proxy.apps {
             if ids.iter().any(|id| id == &app.id) {
@@ -607,6 +615,10 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), &'static str> 
         }
     }
     saved["meetingSuggested"] = serde_json::json!(following);
+    // To an older build the summaries have no engine yet: they wait, and nothing is sent.
+    if saved["meetings"]["summary"]["engine"]["plan"] == "claude" {
+        saved["meetingClaude"] = std::mem::replace(&mut saved["meetings"]["summary"]["engine"], serde_json::json!({"kind": "unset"}));
+    }
     let slides = saved["meetings"].as_object_mut().and_then(|fields| fields.remove("slides")).ok_or_else(crate::journal::missing("saveFailed"))?;
     saved["meetingSlides"] = slides;
     // Older builds only read Direct and Device inside `meetings.output`: hoist Hub outputs to root and leave a fail-closed
@@ -934,6 +946,32 @@ mod tests {
         ]);
         save(&path, &read).unwrap();
         assert_eq!(load(&path).unwrap().meeting_models, read.meeting_models, "and it is kept until the list says more");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn claude_code_is_kept_at_the_root_and_an_older_build_reads_no_engine() {
+        use crate::meetings::settings::{Effort, Engine, Plan};
+        let directory = crate::remote::testing::scratch("preferences-claude");
+        let path = directory.join("preferences.json");
+        let mut chosen = load(&path).unwrap();
+        chosen.meetings.summary.engine = Engine::Plan { plan: Plan::Claude, model: Some("opus".into()) };
+        chosen.meetings.summary.effort = Some(Effort::Medium);
+        save(&path, &chosen).unwrap();
+        let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(disk["meetings"]["summary"]["engine"], serde_json::json!({"kind": "unset"}));
+        assert_eq!(disk["meetingClaude"], serde_json::json!({"kind": "plan", "plan": "claude", "model": "opus"}));
+        assert_eq!(load(&path).unwrap().meetings, chosen.meetings);
+        // The person chose another engine in the older build, which left the key where it was.
+        disk["meetings"]["summary"]["engine"] = serde_json::json!({"kind": "plan", "plan": "copilot"});
+        fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+        assert_eq!(load(&path).unwrap().meetings.summary.engine, Engine::Plan { plan: Plan::Copilot, model: None });
+        // It writes the summaries only, with a model that it names.
+        chosen.meetings.summary.engine = Engine::Plan { plan: Plan::Claude, model: Some("--help".into()) };
+        assert!(chosen.meetings.validate().is_err());
+        chosen.meetings.summary.engine = Engine::Unset;
+        chosen.meetings.format.engine = Engine::Plan { plan: Plan::Claude, model: None };
+        assert!(chosen.meetings.validate().is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -9,6 +9,7 @@
 //! - The ChatGPT backend: `reasoning.effort`, as the Codex client sends it.
 //! - Copilot: `reasoning_effort`, with the levels that its model list names for each model
 //!   (`capabilities.supports.reasoning_effort`), as the Copilot extension of VS Code sends it (read 2026-12-15).
+//! - Claude Code: its option `--effort`, on the three models it names (`claude`, read 2026-12-30).
 //!
 //! A model that is not here gets no effort, and the control is hidden for it.
 
@@ -132,6 +133,7 @@ pub fn suggested_model(plan: Plan, role: Role) -> &'static str {
         // GPT-6 Luna 16, so ChatGPT takes Sol.
         (Plan::Chatgpt, Role::Slides) => CHATGPT_MODEL,
         (Plan::Copilot, Role::Slides) => COPILOT_FAST_MODEL,
+        (Plan::Claude, _) => super::claude::SUGGESTED,
     }
 }
 
@@ -188,13 +190,14 @@ pub fn newest(tested: &str, list: &[ModelChoice], zdr: bool) -> String {
 pub struct ByPlan {
     pub chatgpt: String,
     pub copilot: String,
+    pub claude: String,
 }
 
 /// The effort that goes with the suggested model of a plan for a job, where that model takes it. The owner chose low for
 /// ChatGPT (2026-11-30) and medium for the summaries of Copilot (2026-12-15); the live formatting is a light job.
 pub fn suggested_effort(plan: Plan, role: Role) -> Effort {
     match (plan, role) {
-        (Plan::Copilot, Role::Summary) => Effort::Medium,
+        (Plan::Copilot | Plan::Claude, Role::Summary) => Effort::Medium,
         _ => Effort::Low,
     }
 }
@@ -211,6 +214,7 @@ pub enum Listed {
 pub struct EffortByPlan {
     pub chatgpt: Effort,
     pub copilot: Effort,
+    pub claude: Effort,
 }
 
 /// The suggested effort of each plan for each job.
@@ -268,9 +272,9 @@ pub struct Suggested {
 /// `list` gives the models that a service was last seen to offer: each suggestion is the newest of its family there.
 pub fn suggested(list: &dyn Fn(Listed) -> Vec<ModelChoice>) -> Suggested {
     let (chatgpt, copilot, openrouter) = (list(Listed::Plan(Plan::Chatgpt)), list(Listed::Plan(Plan::Copilot)), list(Listed::Openrouter));
-    let by_plan = |role| ByPlan { chatgpt: suggested_of(Plan::Chatgpt, role, &chatgpt), copilot: suggested_of(Plan::Copilot, role, &copilot) };
+    let by_plan = |role| ByPlan { chatgpt: suggested_of(Plan::Chatgpt, role, &chatgpt), copilot: suggested_of(Plan::Copilot, role, &copilot), claude: suggested_model(Plan::Claude, role).into() };
     let routed = |role| routed_models(role).iter().map(|id| newest(id, &openrouter, false)).collect();
-    let effort = |role| EffortByPlan { chatgpt: suggested_effort(Plan::Chatgpt, role), copilot: suggested_effort(Plan::Copilot, role) };
+    let effort = |role| EffortByPlan { chatgpt: suggested_effort(Plan::Chatgpt, role), copilot: suggested_effort(Plan::Copilot, role), claude: suggested_effort(Plan::Claude, role) };
     Suggested {
         format: by_plan(Role::Format),
         summary: by_plan(Role::Summary),

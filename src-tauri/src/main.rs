@@ -680,12 +680,15 @@ fn main() {
                     if let Some(tools) = follower.upgrade().filter(|_| keychain_gate::is_open()) {
                         follow_models(&low, &engines, &tools);
                     }
+                    // It never reads the Keychain: the program of the person holds its own session.
+                    engines.watch_claude();
                     let found = if keychain_gate::is_open() { engines.low_plan() } else { None };
                     let (plan, left, detail) = match found {
                         Some((plan, usage, action)) => (
                             match plan {
                                 meetings::settings::Plan::Chatgpt => "ChatGPT",
                                 meetings::settings::Plan::Copilot => "GitHub Copilot",
+                                meetings::settings::Plan::Claude => "Claude Code",
                             },
                             usage.left,
                             if action == meetings::settings::LimitAction::Stop { "meetingsPlanLowStopDetail" } else { "meetingsPlanLowWarnDetail" },
@@ -938,6 +941,11 @@ fn main() {
             // A model server that the app started for a summary ends with the app.
             meetings::engine::own::sweep(true);
             let controller = app.state::<Controller>();
+            // So does a Claude Code that writes one: the next launch writes it.
+            let engines = controller.lock().ok().map(|tools| tools.meetings.engines());
+            if let Some(engines) = engines {
+                engines.claude().close();
+            }
             // A meeting that runs keeps the length it had, and the capture helper ends with its pipes.
             let recorder = controller.lock().ok().map(|tools| tools.meetings.recorder());
             if let Some(recorder) = recorder {

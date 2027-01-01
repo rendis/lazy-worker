@@ -128,7 +128,7 @@ fn fixture(answer: impl Fn(&[f32], Language, bool) -> Heard + Send + Sync + 'sta
 fn null_files() -> Files {
     Arc::new(|| {
         let empty = crate::test_support::empty_file;
-        let speech = SpeechFiles { pack: empty(), vad: empty(), lid: empty() };
+        let speech = SpeechFiles { model: empty(), language: empty() };
         Ok(ModelFiles { speech, separator: None, voice_segmentation: empty(), voice_embedding: empty(), voice_activity: empty() })
     })
 }
@@ -439,25 +439,15 @@ fn a_chunk_is_personal_only_when_all_of_it_is() {
 }
 
 #[test]
-fn the_words_of_the_person_reach_the_speech_model_and_an_empty_list_gives_no_prompt() {
-    let words = fixture(|_, _, _| Heard::default(), null_files());
-    words.vault.put_glossary(&["Laura".to_owned(), "Kubernetes".to_owned()]).unwrap();
-    let id = meeting(&words.vault);
-    let sink = (words.transcription.consumer())(&id, Arc::default()).unwrap();
+fn each_channel_is_a_source_of_its_own() {
+    let f = fixture(|_, _, _| Heard::default(), null_files());
+    let id = meeting(&f.vault);
+    let sink = (f.transcription.consumer())(&id, Arc::default()).unwrap();
     talk(&sink, Speaker::You, 0, 3.0, 1.5);
-    sink.send(Signal::Ended { at_ms: 5000 }).unwrap();
-    wait_done(&words);
-    let prompts = words.transcriber.prompts.lock().unwrap().clone();
-    assert!(!prompts.is_empty() && prompts.iter().all(|prompt| prompt == "Laura, Kubernetes"), "{prompts:?}");
-
-    let none = fixture(|_, _, _| Heard::default(), null_files());
-    let id = meeting(&none.vault);
-    let sink = (none.transcription.consumer())(&id, Arc::default()).unwrap();
-    talk(&sink, Speaker::You, 0, 3.0, 1.5);
-    sink.send(Signal::Ended { at_ms: 5000 }).unwrap();
-    wait_done(&none);
-    let prompts = none.transcriber.prompts.lock().unwrap().clone();
-    assert!(!prompts.is_empty() && prompts.iter().all(String::is_empty), "{prompts:?}");
+    talk(&sink, Speaker::Others, 5000, 3.0, 1.5);
+    sink.send(Signal::Ended { at_ms: 10_000 }).unwrap();
+    wait_done(&f);
+    assert_eq!(*f.transcriber.sources.lock().unwrap(), vec![0, 1]);
 }
 
 /// A voice whose cosine similarity to the print (direction 2) is `likeness`, measured over `speech_ms`.
@@ -563,6 +553,39 @@ fn without_the_speaker_models_the_voices_of_the_transcriber_decide() {
 }
 
 #[test]
+fn quick_readings_rest_while_the_device_has_no_time_to_spare() {
+    let pace = Pace { losses: Arc::default(), waiting: AtomicUsize::new(0), rest_until: AtomicU64::new(0), since: Instant::now(), personal: Mutex::default() };
+    pace.heard(20_000, 9_000);
+    assert!(pace.ready(), "fast enough for two people at once");
+    pace.heard(20_000, 11_000);
+    assert!(!pace.ready());
+    assert!(pace.rest_until.load(Ordering::Acquire) >= 40_000);
+}
+
+#[test]
+fn words_of_japanese_are_counted_without_spaces() {
+    assert_eq!(words("Hola, ¿qué tal?"), ["hola", "qué", "tal"]);
+    assert_eq!(words("会議を、Teamsで"), ["会議", "議を", "teams", "で"]);
+    assert!(words("。、 …").is_empty());
+}
+
+#[test]
+fn the_microphone_of_a_room_tells_the_person_from_someone_else() {
+    let sound = |x: f32, y: f32| { let mut print = vec![0.; 4]; (print[0], print[1]) = (x, y); print };
+    let mut personal = Personal::default();
+    personal.hear(0, false);
+    personal.hear(10_000, true);
+    let pass = Pass { language: Language::Es, enrolled: vec![voices::Enrolled { id: YOU.into(), embedding: sound(1., 0.) }], personal };
+    let measured = |embedding, speech_ms| [Voice { id: 7, embedding, speech_ms }];
+    let said = phrase(1000, 6000, "Algo que se oye bajito.", Some(7));
+    assert_eq!(pass.mine(&said, &measured(sound(1., 0.1), 5000)), Some(true));
+    assert_eq!(pass.mine(&said, &measured(sound(0., 1.), 5000)), Some(false));
+    assert_eq!(pass.mine(&said, &measured(sound(0., 1.), 1000)), None, "too short to say that it is someone else");
+    assert_eq!(pass.mine(&said, &[]), None);
+    assert_eq!(pass.mine(&phrase(11_000, 12_000, "Con auriculares.", None), &[]), Some(true));
+}
+
+#[test]
 fn stalled_or_disconnected_work_queues_count_final_speech_only() {
     for disconnected in [false, true] {
         let (sink, incoming) = sync_channel(QUEUE);
@@ -571,7 +594,7 @@ fn stalled_or_disconnected_work_queues_count_final_speech_only() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let log = events.clone();
         let capture: Events = Arc::new(move |event| log.lock().unwrap().push(event));
-        let pace = Pace { losses: Arc::default(), waiting: AtomicUsize::new(0), rest_until: AtomicU64::new(0), since: Instant::now() };
+        let pace = Pace { losses: Arc::default(), waiting: AtomicUsize::new(0), rest_until: AtomicU64::new(0), since: Instant::now(), personal: Mutex::default() };
         talk(&sink, Speaker::You, 0, 1.5, 1.0);
         talk(&sink, Speaker::Others, 5000, 1.5, 1.0);
         drop(sink);
@@ -597,8 +620,8 @@ fn a_single_dropped_final_is_partial_even_when_the_helper_recovers() {
     }
     struct Fail;
     impl Listening for Fail {
-        fn hear(&mut self, _: &[f32], _: Language, _: bool, _: &str) -> Result<Heard, Code> { Err("meetingsTranscribeFailed") }
-        fn hear_now(&mut self, _: &[f32], _: Language, _: &str) -> Result<String, Code> { Err("meetingsTranscribeFailed") }
+        fn hear(&mut self, _: &[f32], _: Language, _: u32, _: bool) -> Result<Heard, Code> { Err("meetingsTranscribeFailed") }
+        fn hear_now(&mut self, _: &[f32], _: Language, _: u32) -> Result<String, Code> { Err("meetingsTranscribeFailed") }
         fn enroll(&mut self, _: &[f32]) -> Result<Voice, Code> { unreachable!() }
     }
     let mut f = fixture(|_, _, _| Heard::default(), null_files());
@@ -926,6 +949,44 @@ fn no_clean_speech_holds_back_window_names_and_prints_until_a_speaker_returns() 
 }
 
 #[test]
+fn a_track_pass_that_fails_gives_the_names_and_prints_of_the_mix_back() {
+    let mut f = fixture(|_, _, _| Heard { phrases: vec![phrase(0, 900, "The whole mix again", None)], voices: vec![] }, null_files());
+    let naming = Naming::new(f.vault.clone());
+    let (id, mut ledger, ids) = spoken(&f, &naming, &[0, 0, 0, 1, 1, 1, 0, 0, 0]);
+    for line in ledger.written.values_mut() {
+        let (start, end) = line.others.unwrap();
+        line.print = Some(Measurement { source: (start, 0), sound: voice(0, usize::from((3000..6000).contains(&start))).embedding, ms: end - start });
+    }
+    let heard = naming.clone();
+    let events: Events = Arc::new(move |event| heard.heard(&event));
+    events(Event::Segments { meeting: id.clone(), segments: f.vault.read(&id).unwrap().segments });
+    ledger.by_track = true;
+    let last = diarized(1, &[0, 0, 0, 1, 1, 1, 0, 0, 0]);
+    f.transcription.apply(&id, &mut ledger, &last, &events, true);
+    for at in [500, 1500, 7500] {
+        naming.sighted(&id, at, "Rosa", "teams");
+    }
+    assert!(f.vault.voices(&id).unwrap().proposals.is_empty(), "the names wait for the tracks");
+    assert!(f.vault.voiceprints(Some(&id)).unwrap().iter().all(|print| print.speech_ms == 0));
+
+    // The helper that separates the voices fails, so the pass reads the original audio.
+    let folder = Folder(crate::test_support::fresh_path("lw-no-separation"));
+    let store = audio::AudioStore::open(folder.0.join("audio"));
+    let recording = store.begin(&id).unwrap();
+    for at in 0..90 {
+        recording.frame(Speaker::Others, at * 100, &[0.1; 1600]);
+    }
+    drop(recording);
+    let recorded = store.finish(&id).unwrap_or_else(|_| panic!("the audio is there"));
+    Arc::get_mut(&mut f.transcription).unwrap().overlap = Some((Arc::new(|| true), Arc::new(|| Err("meetingsTranscribeFailed"))));
+    let since = f.vault.transcript_epoch(&id);
+    f.transcription.hear_again(&id, None, &Pass { language: Language::Es, enrolled: Vec::new(), personal: Personal::default() }, &recorded, &mut ledger, Some(&last.turns), &events, since).unwrap();
+    assert!(!ledger.by_track);
+    assert_eq!(f.vault.voices(&id).unwrap().proposals[&ids[0]].name, "Rosa");
+    assert!(f.vault.voiceprints(Some(&id)).unwrap().iter().any(|print| print.id == ids[0] && print.speech_ms == 6000));
+}
+
+#[test]
 fn a_mixed_voice_waits_for_a_split_before_offering_a_name() {
     let check = short_replies([0; 3], true, "Rosa", |naming, id| {
         for at in [500, 4500, 8500] {
@@ -1204,7 +1265,7 @@ fn wait_until(what: &str, ready: impl Fn() -> bool) {
 }
 
 #[test]
-fn tinyasr_reloads_after_hold_and_no_audio_is_lost_or_heard_twice() {
+fn the_model_reloads_after_hold_and_no_audio_is_lost_or_heard_twice() {
     let counter = Arc::new(AtomicUsize::new(0));
     let turn = counter.clone();
     let f = fixture(
@@ -1226,9 +1287,9 @@ fn tinyasr_reloads_after_hold_and_no_audio_is_lost_or_heard_twice() {
     sink.send(Signal::Ended { at_ms: 20_000 }).unwrap();
     wait_done(&f);
 
-    assert_eq!(*f.transcriber.opened.lock().unwrap(), vec!["tinyasr"; 2]);
+    assert_eq!(*f.transcriber.opened.lock().unwrap(), vec!["cohere"; 2]);
     let by = f.transcriber.heard_by.lock().unwrap().clone();
-    assert_eq!(by.iter().map(|(model, _)| *model).collect::<Vec<_>>(), vec!["tinyasr"; 4]);
+    assert_eq!(by.iter().map(|(model, _)| *model).collect::<Vec<_>>(), vec!["cohere"; 4]);
     let read = f.vault.read(&id).unwrap();
     assert_eq!(read.segments.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
     // Each chunk was written once and in order (the quick readings of a phrase in progress also count, so the numbers may skip).
@@ -1370,8 +1431,6 @@ fn the_end_pass_replaces_the_live_text_keeps_the_ids_and_deletes_the_audio() {
     assert_eq!(replaced.len(), 4);
     drop(events);
     assert_eq!(states(&f).iter().rev().take(2).copied().collect::<Vec<_>>(), vec!["done", "improving"]);
-    // The pass reads with its own pacing, from the full beam.
-    assert!(f.transcriber.tuned.lock().unwrap().iter().all(|tuning| tuning.beam == Tuning::FINAL.beam));
     assert!(!store.holds(&id));
     assert_eq!(store.files(), 0, "no audio is left once the meeting is processed");
 }
@@ -1408,49 +1467,6 @@ fn deleting_a_meeting_deletes_its_audio_at_once() {
     sink.send(Signal::Ended { at_ms: 36_000 }).unwrap();
     wait_done(&f);
     assert_eq!(store.files(), 0);
-}
-
-#[test]
-fn the_beam_steps_down_only_on_sustained_slowness_after_a_warm_up_and_never_up_again() {
-    let mut pacing = Pacing::default();
-    assert_eq!(pacing.tuning(), Tuning::FINAL);
-    // The first measured chunk is a cold start (kernels, beams): however slow, it does not count.
-    assert!(!pacing.heard(20_000, 40_000));
-    // Short chunks say nothing; chunks read in a third of their time keep the beam.
-    assert!(!pacing.heard(2_000, 10_000));
-    for _ in 0..10 {
-        assert!(!pacing.heard(20_000, 6_000));
-    }
-    // One hard chunk (music, a long fallback), even a very slow one, is not sustained slowness.
-    assert!(!pacing.heard(20_000, 60_000));
-    for _ in 0..3 {
-        assert!(!pacing.heard(20_000, 4_000));
-    }
-    // Two slow chunks out of three are not either.
-    for rtf in [16_000, 4_000, 16_000, 4_000] {
-        assert!(!pacing.heard(20_000, rtf));
-    }
-    assert_eq!(pacing.beam, Tuning::FINAL.beam);
-    // Sustained: 5, then 3 (after a warm-up chunk and three slow ones at the new width), then greedy, and no lower.
-    let mut steps = Vec::new();
-    for _ in 0..40 {
-        if pacing.heard(20_000, 16_000) {
-            steps.push(pacing.beam);
-        }
-    }
-    assert_eq!(steps, vec![3, 1]);
-    // Fast again: it stays where it is for the rest of the recording.
-    for _ in 0..10 {
-        pacing.heard(20_000, 2_000);
-    }
-    assert_eq!(pacing.beam, 1);
-    // The end pass paces itself from the full beam, and keeps it while it reads faster than real time.
-    let mut pass = Pacing::pass();
-    assert_eq!(pass.tuning(), Tuning::FINAL);
-    for _ in 0..10 {
-        assert!(!pass.heard(30_000, 24_000));
-    }
-    assert_eq!(pass.beam, Tuning::FINAL.beam);
 }
 
 /// Live and pass answers as `live_and_pass`, and every window of the end pass (longer than a live chunk) waits while `hold`
@@ -1517,7 +1533,7 @@ fn an_end_pass_lets_its_helper_go_while_another_recording_runs_and_goes_on_after
     until(|| f.vault.read(&second).unwrap().segments.len() == 1);
     // The fake and each open session hold one reference. Wait for the first session to drop
     // while the second is still live, even if its writer ran ahead of the end pass.
-    until(|| Arc::strong_count(&f.transcriber.tuned) == 2);
+    until(|| Arc::strong_count(&f.transcriber.heard_by) == 2);
     assert_eq!(windows.load(Ordering::SeqCst), 1, "the pass waits for the recording before its next window");
     assert_eq!(f.transcriber.opened.lock().unwrap().len(), 2, "one helper per recording, none for the waiting pass");
     next.send(Signal::Ended { at_ms: 5500 }).unwrap();

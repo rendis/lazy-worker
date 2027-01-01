@@ -1,6 +1,6 @@
 /** Segment ids are persisted in transcripts, including those written with earlier speech models. */
 const NAMES: Record<string, string> = {
-  "tinyasr-en-es-it-pt": "TinyASR", "whisper-large-v3-turbo": "Large v3 Turbo",
+  "cohere-transcribe-2.0-q8": "Cohere Transcribe 2.0", "tinyasr-en-es-it-pt": "TinyASR", "whisper-large-v3-turbo": "Large v3 Turbo",
   "parakeet-tdt-0.6b-v3": "Parakeet v3", "cohere-nano": "Cohere Nano",
 };
 

@@ -2,6 +2,13 @@
   "root": "~/.cache/lazy-worker-poc/models",
   "files": [
     {
+      "candidate": "cohere-transcribe-2.0",
+      "file": "cohere/cohere-transcribe-2.0-Q8_0.gguf",
+      "url": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf",
+      "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+      "size": 2352361856
+    },
+    {
       "candidate": "tinyasr",
       "file": "tinyasr/en-es-it-pt.tzf.gz",
       "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",

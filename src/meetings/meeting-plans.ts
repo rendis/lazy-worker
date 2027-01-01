@@ -12,14 +12,17 @@ import { formatHourMinute, formatShortDay } from "../ui/time";
 
 type Translate = (key: Message) => string;
 
-/** The name of a plan as the app shows it ("ChatGPT", "Copilot"), without "· your plan". */
+/** A plan with "· your plan", as its row in the settings names it. */
+export const planTitle = { chatgpt: "meetingsEngineChatgpt", copilot: "meetingsEngineCopilot", claude: "meetingsEngineClaude" } as const satisfies Record<MeetingPlan, Message>;
+
+/** The name of a plan as the app shows it ("ChatGPT", "Copilot", "Claude Code"), without "· your plan". */
 export function planName(plan: MeetingPlan, t: Translate): string {
-  return t(plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot").split(" · ")[0];
+  return t(planTitle[plan]).split(" · ")[0];
 }
 
 /** The engine of a usage line or a quote (`chatgpt`, `copilot`, or the name of a provider server) in words. */
 export function engineLabel(engine: string, t: Translate): string {
-  return engine === "chatgpt" || engine === "copilot" ? planName(engine, t) : engine;
+  return engine === "chatgpt" || engine === "copilot" || engine === "claude" ? planName(engine, t) : engine;
 }
 
 /** The words of an effort level ("Medium", "Medio"). */
@@ -100,7 +103,7 @@ export function effortFor(model: MeetingModel | undefined, wanted: MeetingEffort
   return model.efforts.includes(suggested) ? suggested : model.efforts[0];
 }
 
-type MeterPlan = { plan: MeetingPlan; name: string; usage: MeetingUsage | null; low: boolean };
+type MeterPlan = { plan: MeetingPlan; name: string; usage: MeetingUsage | null; low: boolean; /** Its model, for a plan that never says what is left (Claude Code). */ model?: string };
 /** Who does one job now, in words: the engine, its model, its effort and what it costs. */
 export type MeterJob = { label: string; glyph: string; engine: string; model: string; cost: string; effort: MeetingEffort | null; effortText: string };
 
@@ -110,7 +113,8 @@ export type MeterJob = { label: string; glyph: string; engine: string; model: st
  * side by side in it, each with its mark, bar and percent. Under the pointer or the keyboard focus it
  * opens a card (`hoverCard`) that says who does each job (engine, model, effort, cost) and how much is left of each
  * plan in use, because the two jobs may use two plans. It turns amber under the limit of the person, and a press leads
- * to the summaries settings. It shows once a plan in use said how much is left. Its longest text is "ChatGPT", "100%"
+ * to the summaries settings. It shows once a plan in use said how much is left;
+ * Claude Code never says it, so it shows its model. Its longest text is "ChatGPT", "100%"
  * and "· 28 sept".
  */
 export function mountPlanMeter(host: {
@@ -138,7 +142,7 @@ export function mountPlanMeter(host: {
   };
 
   function render(): void {
-    const plans = host.plans().filter(entry => entry.usage);
+    const plans = host.plans().filter(entry => entry.usage || entry.model);
     setHidden(root, plans.length === 0);
     if (plans.length === 0) return;
     const jobs = host.jobs();
@@ -151,7 +155,13 @@ export function mountPlanMeter(host: {
     // mark, its bar and its percent, and the card says the rest.
     const alone = plans.length === 1;
     button.replaceChildren(...plans.map(entry => {
-      const usage = entry.usage!;
+      const usage = entry.usage;
+      if (!usage) {
+        return h("span", { class: "meetings-meter-part" },
+          h("span", { class: "meetings-meter-glyph", "aria-hidden": "true" }, host.glyph(entry.plan)),
+          alone ? h("span", { class: "meetings-meter-name" }, entry.name) : undefined,
+          alone ? h("span", { class: "meetings-meter-detail" }, `· ${entry.model}`) : undefined);
+      }
       const fillBar = h("span");
       fillBar.style.setProperty("--left", String(usage.left / 100));
       const when = renews(usage);
@@ -164,7 +174,7 @@ export function mountPlanMeter(host: {
           : alone && when ? h("span", { class: "meetings-meter-detail" }, `· ${when}`) : undefined);
     }));
     button.toggleAttribute("data-low", plans.some(entry => entry.low));
-    setAttribute(button, "aria-label", plans.map(entry => `${entry.name}: ${usageText(entry.usage, t, host.language())}`).join(". "));
+    setAttribute(button, "aria-label", plans.map(entry => `${entry.name}: ${entry.usage ? usageText(entry.usage, t, host.language()) : entry.model}`).join(". "));
 
     card.panel.replaceChildren(
       h("div", { class: "meetings-card-jobs" }, ...jobs.map(job => h("div", { class: "meetings-card-job" },
@@ -174,7 +184,7 @@ export function mountPlanMeter(host: {
         h("span", { class: "meetings-card-how" },
           ...(job.effort ? [h("span", { class: "meetings-card-effort" }, effortMark(job.effort), job.effortText)] : []),
           ...(job.cost ? [h("span", {}, job.cost)] : []))))),
-      ...plans.map(entry => {
+      ...plans.filter(entry => entry.usage).map(entry => {
         const left = entry.usage!;
         const cardBar = h("span");
         cardBar.style.setProperty("--left", String(left.unlimited ? 1 : left.left / 100));

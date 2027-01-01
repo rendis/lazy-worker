@@ -269,7 +269,7 @@ pub struct Models {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelKind {
-    /// TinyASR and language detection for the local English, Spanish, Italian and Portuguese pack.
+    /// Cohere Transcribe 2.0 and the detector of the language that is spoken.
     Transcription,
     /// The voice models: who speaks (segmentation and embedding) and when someone speaks (activity).
     Voices,

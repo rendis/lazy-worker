@@ -3,7 +3,7 @@
 //! names of the earlier meetings of the series are data between `<<<` and `>>>`, never instructions.
 
 use super::{kinds::KindDef, one_line, tags::{self, Proposed}};
-use crate::meetings::{engine::Prompt, export::Language, settings::SummaryLanguage, summary::prompt::object};
+use crate::meetings::{engine::Prompt, export::Language, settings::SummaryLanguage, summary::prompt::{line_id, object}};
 use serde_json::{json, Value};
 
 /// What the call needs to know.
@@ -112,7 +112,7 @@ pub fn parse(output: &str) -> Option<Answer> {
             list.iter()
                 .filter_map(|entry| {
                     let name = entry.get("name").and_then(Value::as_str).and_then(tags::clean)?;
-                    let lines = entry.get("lines").and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_u64).take(12).collect()).unwrap_or_default();
+                    let lines = entry.get("lines").and_then(Value::as_array).map(|ids| ids.iter().filter_map(line_id).take(12).collect()).unwrap_or_default();
                     Some((name, lines))
                 })
                 .take(10)

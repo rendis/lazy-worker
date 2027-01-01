@@ -61,6 +61,8 @@ export type EnginePickerHost = {
   closePage(): void;
   /** Asks the plans how much of each is left; the state follows. */
   refreshUsage(): void;
+  /** Connects Claude Code in its own window. */
+  connectClaude(from: HTMLElement): void;
   state(): MeetingsState | undefined;
   /** Reads the state of the device again, which a sign-in or a download changes. */
   refresh(): Promise<void>;
@@ -158,7 +160,7 @@ export function remember(server: string, role: MeetingRole, model: string): void
   }
 }
 
-export const planGlyph: Record<MeetingPlan, string> = { chatgpt: "openai", copilot: "githubcopilot" };
+export const planGlyph: Record<MeetingPlan, string> = { chatgpt: "openai", copilot: "githubcopilot", claude: "claude" };
 
 export function mountEnginePicker(host: EnginePickerHost) {
   const t = host.translate;
@@ -244,7 +246,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     body.replaceChildren(
       h("p", { class: "setting-note meetings-engine-about" }, t("meetingsEngineAddNote")),
       h("h3", { class: "section-label meetings-group-head" }, h("span", {}, t("meetingsEnginePlans"))),
-      h("div", { class: "provider-templates" }, planChip("chatgpt"), planChip("copilot")),
+      h("div", { class: "provider-templates" }, planChip("chatgpt"), planChip("copilot"), planChip("claude")),
       h("div", { class: "provider-templates meetings-catalog" }, ...chips),
     );
     host.refreshIcons();
@@ -253,6 +255,11 @@ export function mountEnginePicker(host: EnginePickerHost) {
   // --- The sign-in of a plan -----------------------------------------------------------------------------------------
 
   function startSignIn(plan: MeetingPlan): void {
+    if (plan === "claude") {
+      const from = trigger ?? body;
+      dialog.close();
+      return host.connectClaude(from);
+    }
     planShown = plan;
     signing = plan;
     show("plan");
@@ -338,7 +345,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     // A server of the person's own: the job moves to it, and the page lists its models with what each can do.
     if (server) move([role], { kind: "provider", server, model: "" });
     // The slides are never moved: a frame of a meeting goes out only to a model the person chose for it.
-    if (plan) move(["format", "summary"], { kind: "plan", plan });
+    if (plan) move(plan === "claude" ? ["summary"] : ["format", "summary"], { kind: "plan", plan });
     showPage();
   }
 
@@ -518,9 +525,10 @@ export function mountEnginePicker(host: EnginePickerHost) {
   }
 
   /** The engines that can write: the plans signed in and the providers that can answer, with `engine` first when it is neither. */
-  function enginesWith(engine: MeetingEngine): MeetingEngine[] {
+  function enginesWith(engine: MeetingEngine, role: MeetingRole): MeetingEngine[] {
     const engines: MeetingEngine[] = [];
-    for (const plan of ["chatgpt", "copilot"] as const) if (host.state()?.plans[plan].signedIn) engines.push({ kind: "plan", plan });
+    // Claude Code writes the summaries only.
+    for (const plan of ["chatgpt", "copilot", "claude"] as const) if (host.state()?.plans[plan]?.signedIn && (plan !== "claude" || role === "summary")) engines.push({ kind: "plan", plan });
     for (const server of host.servers()) if (host.usable(server)) engines.push({ kind: "provider", server: server.id, model: "" });
     if (!engines.some(entry => keyOf(entry) === keyOf(engine))) engines.unshift(engine);
     return engines;
@@ -538,7 +546,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const engine = chosen.engine;
 
     // Who does it: the plans that are signed in and the providers that can answer.
-    const engines = enginesWith(engine);
+    const engines = enginesWith(engine, role);
     const who = h("select", { "aria-label": t("meetingsEngineRow"), "data-models-focus": "who" }, ...engines.map(entry => h("option", { value: keyOf(entry) }, engineName(entry))));
     who.value = keyOf(engine);
     who.addEventListener("change", () => {
@@ -696,7 +704,7 @@ export function mountEnginePicker(host: EnginePickerHost) {
     const topBar = h("div", { class: "meetings-models-bar" }, jobs, undo.root);
 
     // The service: its name chooses another, a line says what is left of it, and its switch, if it has one.
-    const engines = enginesWith(engine);
+    const engines = enginesWith(engine, role);
     const who = h("select", { "aria-label": t("meetingsEngineRow"), "data-models-focus": "who" }, ...engines.map(entry => h("option", { value: keyOf(entry) }, engineName(entry))));
     who.value = keyOf(engine);
     who.addEventListener("change", () => {

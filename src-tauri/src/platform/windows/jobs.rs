@@ -3,7 +3,7 @@
 use super::{identity::Handle, user_session::find_program};
 use crate::platform::{Code, Io, Job, Jobs, ProcessId, Run};
 use std::{
-    io::{PipeReader, Read},
+    io::{PipeReader, Read, Write},
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -150,6 +150,11 @@ impl Jobs for Objects {
                 command.stdin(Stdio::null()).stdout(second).stderr(writer);
                 output = Some(reader);
             }
+            Io::Piped => {
+                let (reader, writer) = std::io::pipe().map_err(|_| FAILED)?;
+                command.stdin(Stdio::piped()).stdout(writer).stderr(Stdio::null());
+                output = Some(reader);
+            }
         }
         let (child, object) = spawn(command, flags)?;
         Ok(Box::new(Started { child, object, output }))
@@ -172,6 +177,10 @@ impl Jobs for Objects {
 impl Job for Started {
     fn id(&self) -> ProcessId {
         ProcessId(self.child.id())
+    }
+
+    fn input(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.child.stdin.take().map(|writer| Box::new(writer) as _)
     }
 
     fn output(&mut self) -> Option<Box<dyn Read + Send>> {
@@ -207,6 +216,17 @@ mod tests {
         assert_eq!(text.lines().collect::<Vec<_>>(), ["one", "two"]);
         while job.try_wait().unwrap().is_none() {}
         assert_eq!(job.try_wait().unwrap(), Some(Some(3)));
+    }
+
+    #[test]
+    fn a_piped_job_reads_its_input_to_the_end_and_gives_only_what_it_prints() {
+        let line = "[Console]::Error.WriteLine('no'); [Console]::Out.Write([Console]::In.ReadToEnd().Length)";
+        let mut job = Objects.start(&Run { io: Io::Piped, ..shell(line) }).unwrap();
+        job.input().unwrap().write_all("abcd".repeat(50_000).as_bytes()).unwrap();
+        let mut text = String::new();
+        job.output().unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text.trim(), "200000");
+        job.end(Duration::ZERO);
     }
 
     #[test]

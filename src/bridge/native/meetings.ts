@@ -206,6 +206,16 @@ export const meetingsBridge = {
     if (native) return call("refreshMeetingPlanUsage");
     return preview.meetings.refreshMeetingPlanUsage();
   },
+  /** Opens a terminal with Anthropic's installer, when Claude Code is missing, and its sign-in. */
+  async connectMeetingClaude(): Promise<void> {
+    if (native) return call("connectMeetingClaude");
+    return preview.meetings.connectMeetingClaude();
+  },
+  /** Asks Claude Code whether it is installed and signed in, and answers the plans. */
+  async checkMeetingClaude(): Promise<MeetingsPlans> {
+    if (native) return call("checkMeetingClaude");
+    return preview.meetings.checkMeetingClaude();
+  },
   async signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
     if (native) return call("signOutMeetingPlan", { plan });
     return preview.meetings.signOutMeetingPlan(plan);

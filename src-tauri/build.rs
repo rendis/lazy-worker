@@ -200,6 +200,7 @@ fn main() {
             // The package runs on other devices than this one: ggml may not take what only this processor has. On x86 both
             // use AVX2, which `MeetingSupport` asks for.
             cargo.env("GGML_NATIVE", "OFF");
+            cargo.env("TRANSCRIBE_CMAKE_ARGS", "-DGGML_NATIVE=OFF");
             if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
                 cargo.env("RUSTFLAGS", "-C target-cpu=x86-64-v3");
             }

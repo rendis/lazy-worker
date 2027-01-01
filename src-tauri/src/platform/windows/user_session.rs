@@ -115,6 +115,10 @@ impl UserSession for Session {
         false
     }
 
+    fn install_line(&self, _: &str, windows: &str, next: &Run) -> Result<String, Code> {
+        Ok(format!("irm {windows} | iex; if ($?) {{ {} }}", self.render_line(next)?))
+    }
+
     fn render_line(&self, run: &Run) -> Result<String, Code> {
         let program = run.program.to_string_lossy();
         let args: Vec<_> = run.args.iter().map(|arg| arg.to_string_lossy()).collect();

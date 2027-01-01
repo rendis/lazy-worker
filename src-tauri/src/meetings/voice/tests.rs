@@ -15,7 +15,7 @@ impl Drop for Folder {
 }
 
 fn null_files() -> Files {
-    Arc::new(|| Ok(ModelFiles { separator: None, speech: SpeechFiles { pack: crate::test_support::empty_file(), vad: crate::test_support::empty_file(), lid: crate::test_support::empty_file() }, voice_segmentation: crate::test_support::empty_file(), voice_embedding: crate::test_support::empty_file(), voice_activity: crate::test_support::empty_file() }))
+    Arc::new(|| Ok(ModelFiles { separator: None, speech: SpeechFiles { model: crate::test_support::empty_file(), language: crate::test_support::empty_file() }, voice_segmentation: crate::test_support::empty_file(), voice_embedding: crate::test_support::empty_file(), voice_activity: crate::test_support::empty_file() }))
 }
 
 struct Fixture {
@@ -160,7 +160,6 @@ fn the_window_listens_from_the_first_sound_and_shows_the_words_of_the_last_secon
     // Each quick reading hears at most the last seconds, in the language of the text, and with no prompt.
     let glimpsed = f.transcriber.glimpsed.lock().unwrap().clone();
     assert!(glimpsed.iter().all(|&length| length >= SAMPLE_RATE as usize && length <= HEAR_SECONDS * SAMPLE_RATE as usize), "{glimpsed:?}");
-    assert!(f.transcriber.prompts.lock().unwrap().iter().all(String::is_empty));
     // Listening keeps nothing: no measure, no voiceprint, until the reading ends.
     assert!(f.transcriber.enrolled.lock().unwrap().is_empty());
     assert_eq!(f.vault.owner_voice().unwrap(), None);

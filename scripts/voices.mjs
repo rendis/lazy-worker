@@ -17,7 +17,7 @@ The default replay runs without models or recordings. Use scenarios for all six 
 Use ideal, typical or chaos to run that level in both languages. A single call runs anonymous, pending and accepted modes.
 Use synth for three system voices.
 Use --overlap to reproduce the macOS pass by speaker with Conv-TasNet and Nemotron 3 (122 MB). Omit it for the control.
-Live and final speech use TinyASR (38 MB).
+Live and final speech use Cohere Transcribe 2.0 (2.35 GB).
 Use --nemotron to try the extra overlap model (102 MB once in the lab cache, no audio upload).
 With --audio-only, these calls export the WAV and reference JSON without starting the models or testing recognition.
 Use compare for fast speaker counts in both languages, grouped by person, in sequence and overlapping.
@@ -91,7 +91,7 @@ if (child.error) throw child.error;
 if (child.status === 0 && !existsSync(out)) throw new Error("The voice suite did not produce a report.");
 if (existsSync(out)) {
   const { engine, failed, runs } = JSON.parse(readFileSync(out, "utf8"));
-  if (speech && engine !== "tinyasr-en-es-it-pt") throw new Error("The report did not use TinyASR.");
+  if (speech && engine !== "cohere-transcribe-2.0-q8") throw new Error("The report did not use Cohere Transcribe.");
   if (engine) console.log("Speech recognition", engine);
   if (batch) {
     const calls = runs.filter(r => r.names === "Confirm");

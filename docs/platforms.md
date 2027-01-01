@@ -28,13 +28,14 @@ Every feature of Lazy Worker, and where you can use it today. The Mac goes first
 | Notice that a call started | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
 | Record a call by itself, with a count that you can cancel | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
 | Go from one call to another, each in its own meeting<br><sub>On Ubuntu, the room is read only in the Meet window that you chose. Other calls are told apart by the pause between them, and Meetings asks when it is not sure.</sub> | ✅ | ⏳<br><sub>With the recording</sub> | 🟡 |
-| Turn the voice into text on the device<br><sub>TinyASR transcribes Spanish, English, Italian and Portuguese on this device.</sub> | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
+| Turn the voice into text on the device<br><sub>Cohere Transcribe 2.0 writes down Spanish, English, Portuguese, French, German, Italian, Dutch, Polish and Japanese on this device.</sub> | ✅ | ⏳<br><sub>High effort</sub> | ✅ |
 | Tell the voices apart and remember them | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
 | Automatic separation of overlapping voices | ✅ | ⏳<br><sub>Medium effort</sub> | ⏳<br><sub>Medium effort</sub> |
 | Suggest names from the call window<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>Medium effort</sub> | 🟡 |
 | Keep the shared slides<br><sub>Ubuntu asks which window to look at each time you record.</sub> | ✅ | ⏳<br><sub>With the names</sub> | 🟡 |
 | Floating window during the meeting | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
 | Summary and tasks with your AI account | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
+| Summary with your Claude plan, through Claude Code | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
 | Summary written on the device | ✅ | ⏳<br><sub>With voice to text</sub> | ✅ |
 | Encrypted library, with folders, tags and search by meaning | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |
 | Fingerprint or password to open Meetings | ✅ | ⏳<br><sub>With the recording</sub> | ✅ |

@@ -8,15 +8,15 @@
 use super::Code;
 use std::fs::File;
 
-pub use meetings_wire::{Heard, Language, Phrase, Tuning, Voice};
+pub use meetings_wire::{Heard, Language, Phrase, Voice};
 
 /// Saved on new segments. Historical transcripts retain their own identifiers.
-pub const TRANSCRIPTION_MODEL: &str = "tinyasr-en-es-it-pt";
+pub const TRANSCRIPTION_MODEL: &str = "cohere-transcribe-2.0-q8";
 
 pub struct SpeechFiles {
-    pub pack: File,
-    pub vad: File,
-    pub lid: File,
+    pub model: File,
+    /// The model that says which language a person speaks.
+    pub language: File,
 }
 
 /// The model files, already opened and checked by the caller. The adapter hands them on and never opens a file by name.
@@ -40,15 +40,12 @@ pub trait Transcriber: Send + Sync {
 
 pub trait Listening: Send {
     /// Writes down one chunk. With `voices`, it also separates the speakers of the chunk. Times in the answer count
-    /// from the start of the chunk. `prompt` is the words of the person that help the model spell what it hears (empty
-    /// for none); the speech model takes it as its initial prompt.
-    fn hear(&mut self, samples: &[f32], language: Language, voices: bool, prompt: &str) -> Result<Heard, Code>;
+    /// from the start of the chunk. `source` is who the audio comes from, a channel or a track of one voice: each keeps a
+    /// language of its own.
+    fn hear(&mut self, samples: &[f32], language: Language, source: u32, voices: bool) -> Result<Heard, Code>;
     /// A quick, provisional reading of the audio of a phrase that is still being said: the words so far, or an empty
-    /// text. It never separates voices, never moves the language of the meeting, and what it returns is not kept.
-    fn hear_now(&mut self, samples: &[f32], language: Language, prompt: &str) -> Result<String, Code>;
-    /// How the speech model decodes the chunks that follow. The default is what meetings use; only the dev-only speech
-    /// benchmark (`npm run test:speech`) sets another. An adapter that cannot tune ignores it.
-    fn tune(&mut self, _: Tuning) {}
+    /// text. It never separates voices, never moves the language of its source, and what it returns is not kept.
+    fn hear_now(&mut self, samples: &[f32], language: Language, source: u32) -> Result<String, Code>;
     /// Measures the voice of the person who spoke to the microphone alone: how it sounds, as the average over the speech
     /// of `samples`, and how much speech there was (`Voice::speech_ms`). The caller drops the audio at once.
     fn enroll(&mut self, samples: &[f32]) -> Result<Voice, Code>;

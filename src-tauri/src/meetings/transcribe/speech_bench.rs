@@ -1,4 +1,4 @@
-//! The speech benchmark: the same audio through the real helper under different decoder and chunker settings, with the
+//! The speech benchmark: the same audio through the real helper under different chunker settings, with the
 //! word error rate (WER) overall and on the words that people notice (short words, greetings, names), and the real-time
 //! factor (RTF). Dev only: it is an ignored test, nothing here ships, and no default of a meeting depends on it.
 //!
@@ -9,14 +9,12 @@
 //!   keeps), each cut on its own as a meeting does; the reference is the whole call in time order.
 //!
 //! Settings, all by environment so no default changes:
-//! - `LW_SPEECH_CONFIGS`: configurations to run, comma separated. `A` uses the app's live chunking and TinyASR beam.
-//!   Combine letters with `+`. `O` uses the older utterance cuts and greedy decoding, `B` longer chunks, `C` the previous
-//!   200 characters on the same channel as context, `D` beam 5, `H` greedy, `K` beam 3, `E` one language per stretch of
-//!   speech, `F` names as context, `R` the end-of-meeting pass with windows of up to 30 s. `best` combines the letters
-//!   that lowered the WER alone. Example: `A,O,F,R+F`.
-//! - `LW_SPEECH_NAMES`: the names of the call, comma separated: the prompt of `F` and the names of the focus list.
+//! - `LW_SPEECH_CONFIGS`: configurations to run, comma separated. `A` is the app's live chunking, `B` cuts longer chunks,
+//!   `O` the older utterance cuts, `E` uses one language per stretch of speech, and `R` is the end-of-meeting pass with
+//!   windows of up to 30 s. Combine letters with `+`. Example: `A,R,R+E`.
+//! - `LW_SPEECH_NAMES`: the names of the call, comma separated, for the focus list.
 //! - `LW_SPEECH_MODELS`: a folder with the app's models layout. The benchmark links to it, then checks installed
-//!   copies and the lab cache. Missing TinyASR files are downloaded and verified in that cache.
+//!   copies and the lab cache. Missing speech files are downloaded and verified in that cache.
 //! - `LW_SPEECH_OUT`: a file where the table is also written (tab separated).
 
 use super::{
@@ -24,7 +22,7 @@ use super::{
     real_tests::cached,
     tests::Folder,
 };
-use crate::platform::{Language, Listening, Tuning, SAMPLE_RATE};
+use crate::platform::{Language, Listening, SAMPLE_RATE};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -33,8 +31,6 @@ use std::{
 
 /// A pause longer than this ends a stretch of speech (for the language of `E`).
 const STRETCH_GAP_MS: u64 = 4000;
-/// How much of the previous text `C` hands on.
-const CONTEXT_CHARS: usize = 200;
 /// Words of every language that mean a greeting or a farewell.
 const GREETINGS: &[&str] = &[
     "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "adios", "chao", "saludos", "bienvenidos", "bienvenidas", "bienvenido", "hasta", "luego", "hello", "hi", "hey", "morning", "afternoon", "evening", "bye", "thanks",
@@ -45,9 +41,6 @@ const GREETINGS: &[&str] = &[
 struct Config {
     name: String,
     rules: Rules,
-    tuning: Tuning,
-    context: bool,
-    names: bool,
     stretch_language: bool,
     /// The end-of-meeting pass: utterances merged into windows of up to 30 s.
     merged: bool,
@@ -59,9 +52,6 @@ impl Config {
         let mut config = Self {
             name: name.to_owned(),
             rules: Rules::default(),
-            tuning: Tuning::FINAL,
-            context: false,
-            names: false,
             stretch_language: false,
             merged: false,
         };
@@ -69,17 +59,9 @@ impl Config {
             match letter {
                 "A" => {}
                 "B" => config.rules = Rules { pause_ms: 1100, soft_ms: 20_000, soft_pause_ms: 600, hard_ms: 25_000 },
-                "C" => config.context = true,
-                "D" => config.tuning = Tuning { beam: 5 },
-                "H" => config.tuning = Tuning { beam: 1 },
-                "K" => config.tuning = Tuning { beam: 3 },
-                "O" => {
-                    config.rules = Rules::UTTERANCE_CHUNKS;
-                    config.tuning = Tuning::default();
-                }
+                "O" => config.rules = Rules::UTTERANCE_CHUNKS,
                 "R" => config.merged = true,
                 "E" => config.stretch_language = true,
-                "F" => config.names = true,
                 _ => return None,
             }
         }
@@ -249,28 +231,10 @@ fn judge(score: &mut Score, reference: &str, heard: &str, names: &HashSet<String
 
 // ---- The run ----
 
-/// A text that loops (the same word four times in a row) or repeats the one before is not context for the next chunk.
+/// A text that loops (the same word four times in a row) or repeats the one before is a failure of the model.
 fn looping(text: &str, before: &str) -> bool {
     let spoken = words(text);
     (!text.is_empty() && text == before) || spoken.windows(4).any(|w| w.iter().all(|word| *word == w[0]))
-}
-
-/// The last `CONTEXT_CHARS` characters of a text, from the start of a word, as a prompt.
-fn tail(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let from = chars.len().saturating_sub(CONTEXT_CHARS);
-    let cut: String = chars[from..].iter().collect();
-    let cut = if from > 0 { cut.split_once(' ').map_or(cut.as_str(), |(_, rest)| rest).to_owned() } else { cut };
-    cut.trim().to_owned()
-}
-
-/// A prompt as the helper takes it: under its limit, at a character boundary.
-fn fit(prompt: &str) -> String {
-    let mut end = prompt.len().min(meetings_wire::MAX_PROMPT);
-    while !prompt.is_char_boundary(end) {
-        end -= 1;
-    }
-    prompt[..end].to_owned()
 }
 
 struct Piece {
@@ -281,7 +245,7 @@ struct Piece {
 }
 
 /// One channel through the chunker and the model, as the writer of a meeting does it (no voices, no joining).
-fn run_channel(session: &mut dyn Listening, config: &Config, audio: &[f32], language: Language, names: &str, forced: Option<&[(u64, Language)]>, score: &mut Score) -> Vec<Piece> {
+fn run_channel(session: &mut dyn Listening, config: &Config, audio: &[f32], language: Language, forced: Option<&[(u64, Language)]>, score: &mut Score) -> Vec<Piece> {
     let step = SAMPLE_RATE as usize / 50;
     let mut chunks: Vec<Chunk> = Vec::new();
     if config.merged {
@@ -298,36 +262,19 @@ fn run_channel(session: &mut dyn Listening, config: &Config, audio: &[f32], lang
         chunks.extend(chunker.flush());
     }
     let mut pieces: Vec<Piece> = Vec::new();
-    // What the channel said lately, for `C`: cleared by a pause of half a minute and by a text that loops.
-    let mut recent = String::new();
-    let mut last_end = 0u64;
     for chunk in chunks {
         let seconds = chunk.samples.len() as f64 / f64::from(SAMPLE_RATE);
         let before = pieces.last().map(|piece| piece.text.clone()).unwrap_or_default();
-        if chunk.start_ms.saturating_sub(last_end) > 30_000 {
-            recent.clear();
-        }
-        let mut prompt = if config.names { names.to_owned() } else { String::new() };
-        if config.context && !recent.is_empty() {
-            let context = tail(&recent);
-            prompt = if prompt.is_empty() { context } else { format!("{prompt}. {context}") };
-        }
-        let prompt = fit(&prompt);
         let language = forced.and_then(|stretches| stretches.iter().rev().find(|(start, _)| *start <= chunk.start_ms).map(|(_, language)| *language)).unwrap_or(language);
         let started = Instant::now();
-        let heard = session.hear(&chunk.samples, language, false, &prompt).expect("the helper answers");
+        let heard = session.hear(&chunk.samples, language, 1, false).expect("the helper answers");
         score.model_seconds += started.elapsed().as_secs_f64();
         score.chunks += 1;
         score.chunk_seconds += seconds;
         let text = heard.phrases.iter().map(|phrase| phrase.text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ");
         if looping(&text, &before) {
             score.loops += 1;
-            recent.clear();
-        } else if !text.is_empty() {
-            recent.push(' ');
-            recent.push_str(&text);
         }
-        last_end = chunk.start_ms + (seconds * 1000.0) as u64;
         let language_code = heard.phrases.first().and_then(|phrase| phrase.language.clone());
         pieces.push(Piece { start_ms: chunk.start_ms, text, language: language_code, seconds });
     }
@@ -374,9 +321,7 @@ struct Outcome {
     score: Score,
 }
 
-fn run_config(session: &mut dyn Listening, config: &Config, all: &[Sample], language: Language, names: &[String], focus: &HashSet<String>) -> Outcome {
-    session.tune(config.tuning);
-    let prompt = names.join(", ");
+fn run_config(session: &mut dyn Listening, config: &Config, all: &[Sample], language: Language, focus: &HashSet<String>) -> Outcome {
     let mut score = Score::default();
     for sample in all {
         let mut heard: Vec<(u64, String)> = Vec::new();
@@ -385,9 +330,9 @@ fn run_config(session: &mut dyn Listening, config: &Config, all: &[Sample], lang
             let forced = config.stretch_language.then(|| {
                 // The first pass is the app's own setting on this channel: its languages are what the stretches vote on.
                 let mut first = Score::default();
-                stretches(&run_channel(session, &Config { stretch_language: false, ..config.clone() }, audio, language, &prompt, None, &mut first))
+                stretches(&run_channel(session, &Config { stretch_language: false, ..config.clone() }, audio, language, None, &mut first))
             });
-            let pieces = run_channel(session, config, audio, language, &prompt, forced.as_deref(), &mut score);
+            let pieces = run_channel(session, config, audio, language, forced.as_deref(), &mut score);
             heard.extend(pieces.into_iter().map(|piece| (piece.start_ms, piece.text)));
         }
         heard.sort_by_key(|(start, _)| *start);
@@ -430,7 +375,6 @@ fn the_wer_and_the_focus_words_count_what_they_should() {
     assert_eq!((score.names.words, score.names.errors), (1, 1));
     // Short words: si, o, no.
     assert_eq!((score.short.words, score.short.errors), (3, 1));
-    assert_eq!(tail("uno dos tres cuatro").as_str(), "uno dos tres cuatro");
     assert!(looping("no no no no", "") && looping("hola", "hola") && !looping("sí sí claro", ""));
 }
 
@@ -460,48 +404,24 @@ fn the_speech_benchmark() {
         Ok("en") => Language::En,
         _ => Language::Auto,
     };
-    let wanted = std::env::var("LW_SPEECH_CONFIGS").unwrap_or_else(|_| "A,B,C,D,E,F,best".into());
+    let wanted = std::env::var("LW_SPEECH_CONFIGS").unwrap_or_else(|_| "A,B,O,E,R".into());
     let mut configs: Vec<Config> = Vec::new();
-    let mut want_best = false;
     for name in wanted.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-        if name == "best" {
-            want_best = true;
-        } else {
-            configs.push(Config::parse(name).unwrap_or_else(|| panic!("unknown configuration {name}")));
-        }
+        configs.push(Config::parse(name).unwrap_or_else(|| panic!("unknown configuration {name}")));
     }
     if configs.iter().any(|config| config.name != "A") && !configs.iter().any(|config| config.name == "A") {
         configs.insert(0, Config::parse("A").unwrap());
     }
-    let mut session = crate::platform::system().transcriber.open(store.open().expect("verified models")).expect("open TinyASR");
+    let mut session = crate::platform::system().transcriber.open(store.open().expect("verified models")).expect("open the speech model");
     // Keep the first recognition out of every configuration's timing.
     let warm = Config::parse("A").unwrap();
     let clip = &all[0].channels[0].1;
-    let _ = run_channel(session.as_mut(), &warm, &clip[..clip.len().min(20 * SAMPLE_RATE as usize)], language, "", None, &mut Score::default());
+    let _ = run_channel(session.as_mut(), &warm, &clip[..clip.len().min(20 * SAMPLE_RATE as usize)], language, None, &mut Score::default());
     let mut outcomes = Vec::new();
     let started = Instant::now();
     for config in &configs {
         eprintln!("running {} ...", config.name);
-        outcomes.push(run_config(session.as_mut(), config, &all, language, &names, &focus));
-    }
-    if want_best {
-        // The letters that lowered the WER of A by themselves, together.
-        let base = outcomes.iter().find(|outcome| outcome.name == "A").map(|outcome| outcome.score.wer());
-        let better: Vec<&str> = outcomes
-            .iter()
-            .filter(|outcome| outcome.name.len() == 1 && outcome.name != "A")
-            .filter(|outcome| base.is_some_and(|base| outcome.score.wer() < base))
-            .map(|outcome| outcome.name.as_str())
-            .collect();
-        if better.len() > 1 {
-            let combo = Config::parse(&better.join("+")).unwrap();
-            eprintln!("running best = {} ...", combo.name);
-            let mut outcome = run_config(session.as_mut(), &combo, &all, language, &names, &focus);
-            outcome.name = format!("best ({})", combo.name);
-            outcomes.push(outcome);
-        } else {
-            eprintln!("best: {} letter(s) lowered the WER alone, so there is nothing to combine", better.len());
-        }
+        outcomes.push(run_config(session.as_mut(), config, &all, language, &focus));
     }
     let report = table(&outcomes);
     eprintln!(
@@ -543,7 +463,6 @@ fn the_whole_path_writes_live_chunks_then_the_end_pass_and_keeps_no_audio() {
         let system = crate::platform::fake::system();
         let vault = Arc::new(Vault::new(folder.0.join(format!("meetings-{n}")), system.secrets, system.verification, system.session_activity));
         vault.unlock(false).unwrap();
-        vault.put_glossary(&names).unwrap();
         let transcription = Transcription::with_models(crate::platform::system().transcriber, vault.clone(), store.clone());
         transcription.set_settings(Arc::new(Settings::default));
         let kept = AudioStore::open(folder.0.join("meeting-audio"));

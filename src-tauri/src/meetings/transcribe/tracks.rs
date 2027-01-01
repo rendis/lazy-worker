@@ -10,12 +10,19 @@ use std::{collections::{hash_map::Entry, BTreeSet, HashMap}, ops::Range};
 const FRAME: usize = SAMPLE_RATE as usize / 100; // 10 ms
 const BATCH: usize = 25 * 100;
 const PAD: usize = 30;
+// The edges of a turn are not exact. Audio this close to one belongs to it, and less than `UNCLAIMED` is a pause.
+const EDGE: usize = 30;
+const UNCLAIMED: usize = 60;
+/// The source of the audio with no owner: the meeting channel itself. Each voice has one of its own after it.
+const OTHERS: u32 = 1;
 
 #[derive(Default)]
 struct Frame {
     active: Vec<u32>,
     // If no channel is reliable, keep the audio once with no named owner.
     owners: [Option<u32>; 2],
+    // Far from every turn: what is said here is a voice that the diarizer missed.
+    unclaimed: bool,
 }
 
 impl Frame {
@@ -26,7 +33,7 @@ impl Frame {
     fn source(&self, id: Option<u32>) -> Option<usize> {
         match id {
             Some(id) => self.owners.iter().position(|&who| who == Some(id)),
-            None => (!self.active.is_empty() && self.owners == [None, None]).then_some(0),
+            None => (self.unclaimed || !self.active.is_empty() && self.owners == [None, None]).then_some(0),
         }
     }
 }
@@ -43,6 +50,12 @@ fn timeline(turns: &[Turn], size: usize) -> (Vec<Frame>, bool) {
         frame.active.sort_unstable();
         frame.active.dedup();
         if let [only] = frame.active[..] { frame.owners[0] = Some(only) }
+    }
+    for gap in spans(size, 0, |i| frames[i].active.is_empty()) {
+        let (start, end) = (if gap.start == 0 { 0 } else { gap.start + EDGE }, if gap.end == size { size } else { gap.end.saturating_sub(EDGE) });
+        if start + UNCLAIMED <= end {
+            frames[start..end].iter_mut().for_each(|frame| frame.unclaimed = true);
+        }
     }
     // A more precise detector may split a single exchange many times.
     // Measure the time spent in exchanges, independent of turn count.
@@ -345,6 +358,7 @@ struct Clip {
 // Preserve silence at the edges, but mute other speakers in short internal gaps.
 fn render(id: Option<u32>, span: Range<usize>, frames: &[Frame], audio: &[Vec<f32>; 2]) -> Option<Vec<f32>> {
     let mut clip = vec![0.; span.len() * FRAME];
+    let unclaimed = frames[span.clone()].iter().any(|frame| frame.unclaimed);
     for (i, samples) in span.zip(clip.as_chunks_mut::<FRAME>().0) {
         let frame = &frames[i];
         let channel = if frame.active.is_empty() { Some(0) } else { frame.source(id) };
@@ -354,7 +368,8 @@ fn render(id: Option<u32>, span: Range<usize>, frames: &[Frame], audio: &[Vec<f3
     }
     let peak = clip.iter().map(|x| x.abs()).fold(0., f32::max);
     if peak < 0.005 { return None }
-    let gain = (10_f32.powf(-3. / 20.) / peak).min(6.);
+    // Louder noise could pass for speech where no voice was found.
+    let gain = if unclaimed { 1. } else { (10_f32.powf(-3. / 20.) / peak).min(6.) };
     for x in &mut clip { *x *= gain }
     Some(clip)
 }
@@ -373,8 +388,8 @@ impl Batch {
 
     fn read(&mut self, reader: &mut Rereader<'_>, id: Option<u32>, lines: &mut Vec<(Option<u32>, Phrase)>) -> Result<(), Code> {
         if self.clips.is_empty() { return Ok(()) }
-        let (language, prompt) = (reader.read.language, reader.read.prompt);
-        for phrase in reader.listening()?.hear(&self.samples, language, false, prompt)?.phrases {
+        let language = reader.read.language;
+        for phrase in reader.listening()?.hear(&self.samples, language, id.map_or(OTHERS, |id| OTHERS + 1 + id), false)?.phrases {
             restore(&self.clips, id, phrase, lines);
         }
         self.samples.clear();
@@ -394,15 +409,29 @@ fn restore(clips: &[Clip], id: Option<u32>, phrase: Phrase, lines: &mut Vec<(Opt
     };
     let untimed = phrase.words.is_empty();
     let mut words = phrase.words;
+    // Where each word is in the text, which keeps its own spaces: Japanese has none, and a word there is a piece of one.
+    let mut byte = 0;
+    let places: Option<Vec<usize>> = words.iter().map(|word| {
+        let at = byte + phrase.text.get(byte..)?.find(&word.text)?;
+        byte = at + word.text.len();
+        Some(at)
+    }).collect();
+    let text = phrase.text.clone();
+    let mut done = 0;
     if untimed {
         words.push(meetings_wire::Word { start_ms: phrase.start_ms, end_ms: phrase.end_ms, text: phrase.text });
     }
     for group in words.chunk_by_mut(|a, b| pick(a.start_ms, a.end_ms) == pick(b.start_ms, b.end_ms)) {
+        let first = done;
+        done += group.len();
         let start = group[0].start_ms;
         let end = group[group.len() - 1].end_ms;
         let clip = pick(start, group[0].end_ms);
         if start > clip.end + 300 || end.saturating_add(300) < clip.start { continue }
-        let text = group.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ").trim().to_string();
+        let text = match places.as_ref().filter(|_| !untimed) {
+            Some(places) => text[if first == 0 { 0 } else { places[first] }..places.get(done).copied().unwrap_or(text.len())].trim().to_owned(),
+            None => group.iter().map(|word| word.text.trim()).collect::<Vec<_>>().join(" "),
+        };
         if text.is_empty() { continue }
         let stamp = |t: u64| clip.original + (t.clamp(clip.start, clip.end) - clip.start);
         for word in &mut *group {
@@ -455,6 +484,26 @@ mod tests {
     }
 
     #[test]
+    fn speech_that_no_turn_covers_is_read_once_with_no_owner_and_a_pause_is_not() {
+        // Five seconds between two turns where the diarizer found nobody, and a pause of half a second.
+        let turns = [
+            Turn { speaker: 3, start_ms: 0, end_ms: 2000 },
+            Turn { speaker: 4, start_ms: 7000, end_ms: 9000 },
+            Turn { speaker: 3, start_ms: 9500, end_ms: 11_000 },
+        ];
+        let (frames, _) = timeline(&turns, 1100);
+        let read = spans(frames.len(), 0, |i| frames[i].source(None).is_some());
+        assert_eq!((read.len(), read[0].clone()), (1, 230..670), "away from the edges of the turns");
+        assert!(frames[230..670].iter().all(|f| f.source(Some(3)).is_none() && f.source(Some(4)).is_none()));
+        // It keeps its level: louder noise could pass for speech.
+        let audio = [vec![0.01; 1100 * FRAME], vec![0.; 1100 * FRAME]];
+        assert!(render(None, 230..670, &frames, &audio).unwrap().iter().all(|&x| x == 0.01));
+        assert!(render(Some(3), 0..200, &frames, &audio).unwrap().iter().all(|&x| x > 0.05));
+        // A block with no turn at all is read too.
+        assert!(timeline(&[], 300).0.iter().all(|f| f.source(None) == Some(0)));
+    }
+
+    #[test]
     fn a_third_voice_ends_the_exchange_and_stays_out_of_the_separator() {
         let turns = [
             Turn { speaker: 70, start_ms: 0, end_ms: 3000 },
@@ -499,6 +548,22 @@ mod tests {
         for ((id, line), (text, start, end)) in lines.iter().zip([("Blue", 800, 1300), ("sky", 4200, 4700)]) {
             assert_eq!((*id, line.text.as_str(), line.start_ms, line.end_ms), (Some(19), text, start, end));
             assert_eq!(line.words, [Word { text: text.into(), start_ms: start, end_ms: end }]);
+        }
+    }
+
+    #[test]
+    fn a_rebuilt_line_keeps_the_spaces_of_the_text() {
+        let mut batch = Batch::default();
+        batch.append(80, &vec![0.1; 100 * FRAME]);
+        let word = |text: &str, start_ms, end_ms| Word { start_ms, end_ms, text: text.into() };
+        for (text, words) in [
+            ("会議を始めます。", vec![word("会議", 200, 500), word("を", 500, 600), word("始め", 600, 900), word("ます。", 900, 1200)]),
+            ("Blue, big sky.", vec![word("Blue,", 200, 500), word("sky.", 900, 1200)]),
+        ] {
+            let phrase = Phrase { start_ms: 200, end_ms: 1200, text: text.into(), language: None, voice: None, words };
+            let mut lines = Vec::new();
+            restore(&batch.clips, Some(19), phrase, &mut lines);
+            assert_eq!(lines.iter().map(|(_, line)| line.text.as_str()).collect::<Vec<_>>(), [text]);
         }
     }
 

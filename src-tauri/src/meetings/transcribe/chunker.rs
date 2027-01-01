@@ -1,5 +1,5 @@
 //! Cut each channel at pauses and merge speech into 10–28 s chunks. The helper
-//! accepts up to 30 s. TinyASR and language detection both need some context.
+//! accepts up to 30 s. The speech model and language detection both need some context.
 //! A short answer can join the next utterance without delaying the preview.
 //! The words still show at once: the provisional reading (`open_phrase`) covers the open chunk while it grows.
 //!
@@ -11,8 +11,7 @@
 //!   silence that its VAD takes for the end of speech; `SOFT_PAUSE_MS` is the 300 ms that the helper's Silero takes too.
 //! - A turn that never pauses is cut at `HARD_MS` at the quietest `DIP_MS` between `SOFT_MS` and `HARD_MS` (WhisperX's
 //!   min-cut), and the rest starts the next chunk.
-//! - `offline` (the end-of-meeting pass) cuts the whole channel into utterances at every short pause and merges them
-//!   WhisperX's way, up to `MERGE_MS`.
+//! - The end-of-meeting pass takes the whole channel in windows of up to `MERGE_MS`, with no gate (`Merger`).
 //! - A chunk keeps `PRE_ROLL_MS` before its first voiced hop and `TAIL_MS` after its last, so no word is clipped.
 //! - Less than `MIN_SPEECH_MS` of voiced audio is a click, not speech, and is dropped.
 //!
@@ -38,6 +37,8 @@ const SOFT_PAUSE_MS: usize = 300;
 const HARD_MS: usize = 28_000;
 const DIP_MS: usize = 300;
 const MIN_SPEECH_MS: usize = 250;
+/// A window of the end-of-meeting pass whose samples are all under this (-60 dBFS) is silence.
+const SILENT: f32 = 0.001;
 /// The longest window of the end-of-meeting pass: the 30 s wire limit. The helper takes
 /// up to `meetings_wire::MAX_SAMPLES`, which is the same.
 pub const MERGE_MS: usize = meetings_wire::MAX_CHUNK_SECONDS * 1000;
@@ -46,8 +47,7 @@ pub const MERGE_MS: usize = meetings_wire::MAX_CHUNK_SECONDS * 1000;
 #[cfg(test)]
 pub const MAX_CHUNK_MS: usize = HARD_MS;
 
-/// Where the chunker cuts. A meeting always uses `Rules::default()` live and `Rules::UTTERANCES` (through `offline`) at
-/// the end; the dev-only speech benchmark tries others.
+/// Where the chunker cuts. A meeting always uses `Rules::default()`; the dev-only speech benchmark tries others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
     pub pause_ms: usize,
@@ -63,8 +63,6 @@ impl Default for Rules {
 }
 
 impl Rules {
-    /// The speech of the channel as utterances, for the end-of-meeting pass to merge: every pause of `SOFT_PAUSE_MS` ends one (`Merger`).
-    pub const UTTERANCES: Self = Self { pause_ms: SOFT_PAUSE_MS, soft_ms: SOFT_MS, soft_pause_ms: SOFT_PAUSE_MS, hard_ms: HARD_MS };
     /// The chunks of the app before the merge (one utterance each: a pause of 600 ms ended a chunk), for the benchmark.
     #[cfg(test)]
     pub const UTTERANCE_CHUNKS: Self = Self { pause_ms: 600, soft_ms: 12_000, soft_pause_ms: SOFT_PAUSE_MS, hard_ms: 25_000 };
@@ -221,28 +219,14 @@ impl Chunker {
             self.speaking = false;
             self.onset = 0;
         } else if length >= self.rules.hard_ms * SAMPLES_PER_MS {
-            let end = self.quietest(length);
+            let first = self.first.saturating_sub(PRE_ROLL_MS * SAMPLES_PER_MS);
+            // The chunk is long enough from there on.
+            let end = quietest(&self.buffer, first + self.rules.soft_ms.min(self.rules.hard_ms / 2) * SAMPLES_PER_MS, length);
             chunks.extend(self.cut(end));
             // The turn goes on: what is left starts the next chunk, and it is speech already.
             self.speaking = true;
             self.voiced_hops = self.buffer.len() / HOP;
         }
-    }
-
-    /// The middle of the quietest `DIP_MS` after `soft_ms` (the chunk is long enough from there on).
-    fn quietest(&self, length: usize) -> usize {
-        let window = DIP_MS * SAMPLES_PER_MS;
-        let from = (self.first.saturating_sub(PRE_ROLL_MS * SAMPLES_PER_MS) + self.rules.soft_ms.min(self.rules.hard_ms / 2) * SAMPLES_PER_MS).min(length.saturating_sub(window));
-        let mut best = (f32::MAX, length);
-        let mut at = from;
-        while at + window <= length {
-            let energy = self.buffer[at..at + window].iter().map(|sample| sample * sample).sum::<f32>();
-            if energy < best.0 {
-                best = (energy, at + window / 2);
-            }
-            at += HOP;
-        }
-        best.1
     }
 
     /// Takes the first `end` samples as a chunk, from where its speech began, and keeps the rest.
@@ -268,25 +252,14 @@ impl Chunker {
     }
 }
 
-/// The end-of-meeting pass over one channel (WhisperX's cut & merge): the channel is cut into utterances at every short
-/// pause (`Rules::UTTERANCES`), and each utterance joins the window before it while the window, from its first sound to the
-/// end of that utterance, stays within `MERGE_MS`; otherwise the window goes and the utterance opens the next. A window holds
-/// the real audio between its utterances (as WhisperX slices it), so the helper's Silero still finds speech that the energy
-/// gate missed. A hole in the clock (a pause of the recording) ends the window. It holds at most a window and a
-/// chunk of audio at a time, so a long meeting is read without holding all of it.
+/// The end-of-meeting pass over one channel: windows of up to `MERGE_MS`, one after the other, each cut at the quietest
+/// `DIP_MS` of its last part. Every sound goes to the helper, whose voice detector says what is speech: the energy gate of the
+/// live chunks would leave out who speaks low or far from the microphone. Only silence is left out.
+#[derive(Default)]
 pub struct Merger {
-    chunker: Chunker,
-    /// The audio of the channel from `raw_start` (samples on the meeting clock), with no hole.
-    raw: Vec<f32>,
-    raw_start: u64,
-    /// The window that grows: its start and end, in samples on the meeting clock.
-    open: Option<(u64, u64)>,
-}
-
-impl Default for Merger {
-    fn default() -> Self {
-        Self { chunker: Chunker::with(Rules::UTTERANCES), raw: Vec::new(), raw_start: 0, open: None }
-    }
+    /// The audio of the channel from `start` (samples on the meeting clock), with no hole.
+    buffer: Vec<f32>,
+    start: u64,
 }
 
 impl Merger {
@@ -294,57 +267,46 @@ impl Merger {
     pub fn push(&mut self, start_ms: u64, samples: &[f32]) -> Vec<Chunk> {
         let at = start_ms * SAMPLES_PER_MS as u64;
         let mut out = Vec::new();
-        let end = self.raw_start + self.raw.len() as u64;
         // The same rule as the chunker: a frame up to 20 ms late follows on, a later one starts anew.
-        if self.raw.is_empty() || at > end + 20 * SAMPLES_PER_MS as u64 {
+        if self.buffer.is_empty() || at > self.start + (self.buffer.len() + 20 * SAMPLES_PER_MS) as u64 {
             out.extend(self.flush());
-            self.raw_start = at;
+            self.start = at;
         }
-        self.raw.extend_from_slice(samples);
-        for utterance in self.chunker.push(start_ms, samples) {
-            out.extend(self.take(&utterance));
-        }
-        // Keep only what a window may still need: the open one, or what the chunker may still hand over.
-        let keep_from = self.open.map_or(u64::MAX, |(start, _)| start).min((self.raw_start + self.raw.len() as u64).saturating_sub(((HARD_MS + PRE_ROLL_MS + 1000) * SAMPLES_PER_MS) as u64));
-        if keep_from > self.raw_start {
-            let drop = ((keep_from - self.raw_start) as usize).min(self.raw.len());
-            self.raw.drain(..drop);
-            self.raw_start += drop as u64;
+        self.buffer.extend_from_slice(samples);
+        let most = MERGE_MS * SAMPLES_PER_MS;
+        while self.buffer.len() > most {
+            let end = quietest(&self.buffer, most * 2 / 3, most);
+            out.extend(self.take(end));
         }
         out
     }
 
-    /// The last windows of the channel.
-    pub fn flush(&mut self) -> Vec<Chunk> {
-        let mut out = Vec::new();
-        if let Some(utterance) = self.chunker.flush() {
-            out.extend(self.take(&utterance));
-        }
-        out.extend(self.open.take().and_then(|window| self.window(window)));
-        self.raw.clear();
-        out
+    /// The last window of the channel.
+    pub fn flush(&mut self) -> Option<Chunk> {
+        self.take(self.buffer.len())
     }
 
-    fn take(&mut self, utterance: &Chunk) -> Option<Chunk> {
-        let start = utterance.start_ms * SAMPLES_PER_MS as u64;
-        let end = start + utterance.samples.len() as u64;
-        match self.open {
-            Some((open_start, open_end)) if end.saturating_sub(open_start) <= (MERGE_MS * SAMPLES_PER_MS) as u64 => {
-                self.open = Some((open_start, open_end.max(end)));
-                None
-            }
-            previous => {
-                self.open = Some((start, end));
-                previous.and_then(|window| self.window(window))
-            }
-        }
+    fn take(&mut self, end: usize) -> Option<Chunk> {
+        let samples: Vec<f32> = self.buffer.drain(..end).collect();
+        let start_ms = self.start / SAMPLES_PER_MS as u64;
+        self.start += end as u64;
+        samples.iter().any(|sample| sample.abs() > SILENT).then_some(Chunk { start_ms, samples })
     }
+}
 
-    fn window(&self, (start, end): (u64, u64)) -> Option<Chunk> {
-        let from = start.saturating_sub(self.raw_start) as usize;
-        let to = (end.saturating_sub(self.raw_start) as usize).min(self.raw.len());
-        (from < to).then(|| Chunk { start_ms: (self.raw_start + from as u64) / SAMPLES_PER_MS as u64, samples: self.raw[from..to].to_vec() })
+/// The middle of the quietest `DIP_MS` of `audio` between `from` and `to`, or `to` when there is not that much.
+fn quietest(audio: &[f32], from: usize, to: usize) -> usize {
+    let window = DIP_MS * SAMPLES_PER_MS;
+    let mut best = (f32::MAX, to);
+    let mut at = from.min(to.saturating_sub(window));
+    while at + window <= to {
+        let energy = audio[at..at + window].iter().map(|sample| sample * sample).sum::<f32>();
+        if energy < best.0 {
+            best = (energy, at + window / 2);
+        }
+        at += HOP;
     }
+    best.1
 }
 
 #[cfg(test)]
@@ -530,28 +492,24 @@ mod tests {
     }
 
     #[test]
-    fn the_end_pass_merges_utterances_up_to_thirty_seconds_with_the_audio_between_them() {
-        // Ten utterances of 4 s with pauses of 1 s: 49 s of channel, cut at each pause and merged into windows of 30 s at most.
-        let mut parts = vec![(1.0, false)];
-        for _ in 0..10 {
-            parts.push((4.0, true));
-            parts.push((1.0, false));
-        }
-        let audio = signal(&parts);
+    fn the_end_pass_covers_all_of_the_channel_also_who_speaks_low() {
+        // A low voice (-52 dBFS) between two loud ones, under the gate of the live chunks.
+        let loud = signal(&[(1.0, false), (20.0, true), (0.5, false)]);
+        let low: Vec<f32> = signal(&[(18.0, true)]).iter().map(|sample| sample * 0.025).collect();
+        let audio = [&loud[..], &low[..], &loud[..]].concat();
+        assert!(cut(&audio).iter().all(|chunk| !(ms(chunk).0..ms(chunk).1).contains(&30_000)));
+        let windows = merge(&audio, 0);
+        assert!(windows.iter().all(|window| window.samples.len() <= meetings_wire::MAX_SAMPLES));
+        assert!(windows.iter().flat_map(|window| &window.samples).eq(&audio), "no sample is left out or read twice");
+        // The cuts are in the pauses.
+        assert!(windows.len() >= 3);
+    }
+
+    #[test]
+    fn the_end_pass_leaves_out_long_silence() {
+        let audio = [signal(&[(2.0, true)]), vec![0.0; 300 * RATE], signal(&[(2.0, true)])].concat();
         let windows = merge(&audio, 0);
         assert_eq!(windows.len(), 2, "{:?}", windows.iter().map(ms).collect::<Vec<_>>());
-        for window in &windows {
-            assert!(window.samples.len() <= meetings_wire::MAX_SAMPLES, "{} s", window.samples.len() / RATE);
-        }
-        // A window fills up before the next one starts; only the last one holds what is left.
-        assert!(windows[0].samples.len() >= 25 * RATE, "{} s", windows[0].samples.len() / RATE);
-        // The pauses inside a window are the real audio of the channel, not silence put there.
-        let first = &windows[0];
-        let offset = first.start_ms as usize * RATE / 1000;
-        assert_eq!(&first.samples[..], &audio[offset..offset + first.samples.len()]);
-        // Nothing that was said is left out.
-        let heard: usize = windows.iter().map(|window| window.samples.len()).sum();
-        assert!(heard >= 40 * RATE, "{} s", heard / RATE);
     }
 
     #[test]

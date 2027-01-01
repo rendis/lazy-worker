@@ -1,6 +1,7 @@
 import "./meetings.css";
 import { desktop, defaults, type ActivityAccessibility, type DevicesOverview, type HubShareList, type MeetingEffort, type MeetingEngine, type MeetingModel, type MeetingPlan, type MeetingProfile, type MeetingRole, type MeetingsSettings, type MeetingsState, type ProviderServerState, type ProviderTemplate } from "../bridge/desktop";
 import { anyIcon } from "../ui/cards";
+import { modelName } from "../ui/model-picker";
 import { spokenPairable } from "../bridge/meeting-asr";
 import { collapse, fill, h, icon, labels, setAttribute, setText } from "../ui/dom";
 import { messages, type Language, type Message } from "../i18n/messages";
@@ -8,12 +9,13 @@ import { messages, type Language, type Message } from "../i18n/messages";
 import { mountEnginePicker, OWN_SERVERS, planGlyph, rememberedModel } from "./meetings-engine";
 import { mountJobs } from "./meeting-jobs";
 import { mountMeetingPages } from "./meetings-pages";
+import { claudeWay } from "./claude-code";
 import { modelInUse } from "./meeting-models";
-import { costText, effortMark, effortWord, isLow, mountPlanMeter, planName, usageText, type MeterJob } from "./meeting-plans";
+import { costText, effortMark, effortWord, isLow, mountPlanMeter, planName, planTitle, usageText, type MeterJob } from "./meeting-plans";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { engineNoticeClosed, mountBanner } from "./meeting-banner";
 import { mountStatus, needs, setSlot } from "./meeting-readiness";
-import { repeatWhile, roleFlag, roleProblem, withoutModel, workingRoles } from "./meeting-roles";
+import { planSignedOut, repeatWhile, roleFlag, roleProblem, withoutModel, workingRoles } from "./meeting-roles";
 import { concealCopies } from "./meeting-copy";
 import { createDocumentDrafts } from "./document-drafts";
 import { mountLibrary } from "./meeting-library";
@@ -306,7 +308,7 @@ export function mountMeetings(host: Host) {
 
   /** The plans that sign in inside the app: connected with a way out, or a way in. */
   function planRow(plan: MeetingPlan) {
-    const row = engineRow(anyIcon(planGlyph[plan]), plan === "chatgpt" ? "meetingsEngineChatgpt" : "meetingsEngineCopilot");
+    const row = engineRow(anyIcon(planGlyph[plan]), planTitle[plan]);
     const connected = stateMark(true, "meetingsPlanConnected");
     const disconnected = stateMark(false, "meetingsPlanNotConnected");
     const signOut = actionButton({
@@ -343,6 +345,32 @@ export function mountMeetings(host: Host) {
     return row.root;
   }
 
+  /** Claude Code: the person's own program and session, so the app offers no way out of it. */
+  function claudeRow() {
+    const row = engineRow(anyIcon(planGlyph.claude), planTitle.claude);
+    const connected = stateMark(true, "meetingsPlanConnected");
+    const disconnected = stateMark(false, "meetingsPlanNotConnected");
+    const words = h("span");
+    const connect = actionButton({ icon: "log-in", label: words, onClick: () => jobs.claude(connect) });
+    const slot = h("span", { class: "meetings-slot" }, connect);
+    const left = h("span");
+    const uses = h("span", { class: "meetings-used" });
+    row.note.replaceChildren(left, uses);
+    row.end.append(connected, disconnected, slot);
+    renders.push(() => {
+      const claude = state?.plans.claude;
+      const on = Boolean(claude?.signedIn);
+      setSlot(connected, on);
+      setSlot(disconnected, !on);
+      setSlot(slot, !on);
+      setText(left, on ? claude?.pays ? t("claudePays") : claude?.tier ? `Plan ${claude.tier}` : t("claudeAccountNote") : t("claudeAccountNote"));
+      setText(uses, on ? usedBy(engine => engine.kind === "plan" && engine.plan === "claude") || t("meetingsUsedNone") : "");
+      setText(words, t(claudeWay(claude).word));
+      connect.disabled = !enabled;
+    });
+    return row.root;
+  }
+
   /** The templates of the providers, which say whether one needs a key. */
   let templates: ProviderTemplate[] = [];
   /** A server that a task can use: it has its key, or needs none. */
@@ -355,7 +383,7 @@ export function mountMeetings(host: Host) {
     label: bind(h("span"), "meetingsEngineAdd"), note: bind(h("span", { class: "setting-note" }), "meetingsEngineAddRowNote"),
   }) as HTMLButtonElement;
   addEngine.addEventListener("click", () => picker.openAdd(addEngine));
-  engines.append(planRow("chatgpt"), planRow("copilot"), addEngine);
+  engines.append(planRow("chatgpt"), planRow("copilot"), claudeRow(), addEngine);
   renders.push(() => {
     addEngine.disabled = !enabled;
     // The providers of Proxy, in place: a row is made when a server comes and goes when it goes.
@@ -402,9 +430,20 @@ export function mountMeetings(host: Host) {
     });
   }
 
+  const claudeWrites = () => settings.summary.engine.kind === "plan" && settings.summary.engine.plan === "claude";
+  /** Asks Claude Code whether it is installed and signed in, and shows it. */
+  async function checkClaude(): Promise<void> {
+    if (host.remote || !state) return;
+    const plans = await desktop.checkMeetingClaude();
+    if (!state) return;
+    state = { ...state, plans: { ...plans, flow: state.plans.flow } };
+    for (const apply of renders) apply();
+    picker.update();
+  }
+
   /** Asks the plans how much of each is left, and shows it. A read that fails changes nothing. */
   function refreshUsage(): void {
-    if (host.remote || !state || !(state.plans.chatgpt.signedIn || state.plans.copilot.signedIn)) return;
+    if (host.remote || !state || !(state.plans.chatgpt.signedIn || state.plans.copilot.signedIn || claudeWrites())) return;
     void desktop.refreshMeetingPlanUsage().then(plans => {
       if (!state) return;
       state = { ...state, plans: { ...plans, flow: state.plans.flow } };
@@ -465,7 +504,7 @@ export function mountMeetings(host: Host) {
       root.toggleAttribute("data-dim", !on);
 
       // A plan whose sign-in ended offers nothing: its model and effort wait for a new sign-in.
-      const signedOut = saved.engine.kind === "plan" && state?.plans[saved.engine.plan].signedIn === false;
+      const signedOut = saved.engine.kind === "plan" && planSignedOut(state, saved.engine.plan);
       const from = signedOut ? undefined : source(saved.engine);
       const key = JSON.stringify(from ?? null);
       const outputKey = JSON.stringify(settings.output);
@@ -898,6 +937,7 @@ export function mountMeetings(host: Host) {
       openSettings(true);
     },
     refreshUsage,
+    connectClaude: from => jobs.claude(from, false),
     state: () => state,
     refresh: () => api.refresh(),
     servers: () => servers,
@@ -950,6 +990,12 @@ export function mountMeetings(host: Host) {
       } else if (server) picker.openServer(from, "summary", server);
     },
     signIn: (from, plan) => picker.openSignIn(from, plan),
+    useClaude: (model, asked) => {
+      const engine = settings.summary.engine;
+      chooseEngine("summary", { kind: "plan", plan: "claude", model: model ?? (engine.kind === "plan" && engine.plan === "claude" ? engine.model : undefined) });
+      if (asked && !settings.summariesEnabled) change(current => ({ ...current, summariesEnabled: true }));
+    },
+    checkClaude,
     chooseModels: (_from, plan) => picker.openModels(plan),
     chooseRole: role => picker.openModels(undefined, role),
     addProvider: (from, template) => picker.openAdd(from, "summary", template),
@@ -993,7 +1039,11 @@ export function mountMeetings(host: Host) {
         part("meetingsGroupProtection", vaultLine, touchRow, relockRow, recoveryRow),
         part("meetingsGroupKept", ...keptRows)) },
     ],
-    onSelect: id => { if (id === "summaries") refreshUsage(); },
+    onSelect: id => {
+      if (id !== "summaries") return;
+      refreshUsage();
+      void checkClaude().catch(() => {});
+    },
   });
 
   // While a meeting runs, "En curso" in the library shows the live view. A window that controls another device never
@@ -1141,6 +1191,7 @@ export function mountMeetings(host: Host) {
     useHere: () => change(current => ({ ...current, output: { kind: "direct" } })),
     shown: () => enabled && supported === true && !host.remote,
     chooseSummaries: from => jobs.pick(from),
+    connectClaude: from => jobs.claude(from),
     closed: () => {
       for (const apply of renders) apply();
     },
@@ -1190,7 +1241,9 @@ export function mountMeetings(host: Host) {
       }
       return used.map(plan => {
         const usage = state!.plans[plan].usage;
-        return { plan, name: planName(plan, t), usage, low: isLow(usage, settings.planLimit) };
+        // Claude Code never says what is left: its model says it is the one that writes.
+        const model = plan === "claude" ? modelName(modelInUse("summary", settings.summary.engine, state?.suggested)) : undefined;
+        return { plan, name: planName(plan, t), usage, low: isLow(usage, settings.planLimit), model };
       });
     },
     jobs: () => [formatTask.said(), summaryTask.said(), slidesTask.said()],

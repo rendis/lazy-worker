@@ -1,6 +1,6 @@
 //! What a speech model that answers with text and the moment of each word gives, and the phrases it makes.
 
-use meetings_wire::{Phrase, Word, SAMPLE_RATE};
+use meetings_wire::{sew, Phrase, Word, SAMPLE_RATE};
 
 pub struct Recognition {
     pub language: String,
@@ -10,6 +10,22 @@ pub struct Recognition {
 }
 
 impl Recognition {
+    /// Moves the words, which were timed from `offset` ms of the chunk.
+    pub fn shift(&mut self, offset: u64) {
+        for word in &mut self.words {
+            word.start_ms += offset;
+            word.end_ms += offset;
+        }
+    }
+
+    /// What was said next in the same chunk, in another language.
+    pub fn join(&mut self, next: Self) {
+        self.text = sew(&self.text, &next.text).trim().to_owned();
+        self.words.extend(next.words);
+        // The line has one language: the last, which is the one that goes on.
+        self.language = next.language;
+    }
+
     /// The phrases of the text: cut at a pause and where the voice changes (`Phrase::split`).
     pub fn phrases(self, samples: usize, pause: u64, voice: impl Fn(u64, u64, Option<u32>) -> Option<u32>) -> Vec<Phrase> {
         let Self { language, text, mut words } = self;
@@ -32,6 +48,16 @@ mod tests {
 
     fn word(text: &str, start_ms: u64, end_ms: u64) -> Word {
         Word { text: text.into(), start_ms, end_ms }
+    }
+
+    #[test]
+    fn japanese_joins_without_a_space() {
+        let read = |text: &str| Recognition { language: "ja".into(), text: text.into(), words: Vec::new() };
+        let mut line = read("会議を");
+        line.join(read("始めます。"));
+        assert_eq!(line.text, "会議を始めます。");
+        line.join(read("Good morning."));
+        assert_eq!(line.text, "会議を始めます。 Good morning.");
     }
 
     #[test]

@@ -19,6 +19,9 @@ sherpa-onnx = "2.0.3"
 # The C API bindings of onnxruntime for the face detector. `disable-linking`: it links nothing, because sherpa-onnx links
 # the one onnxruntime of this program (`OrtGetApiBase` comes from its static archive).
 ort-sys = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "api-17", "disable-linking"] }
+# Cohere Transcribe 2.0 through transcribe.cpp (ggml, MIT), built from the sources of the crate and linked statically. Metal on a
+# Mac, the processor on Linux. It carries a copy of ggml of its own, like the local engine.
+transcribe-cpp = "=0.6.0"
 libc = "0.2"
 flate2 = "1"
 

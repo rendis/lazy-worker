@@ -533,6 +533,8 @@ async fn run(
             | Request::ResumeMeetingRecording { .. }
             | Request::PollMeetingPlanSignIn
             | Request::RefreshMeetingPlanUsage
+            | Request::ConnectMeetingClaude
+            | Request::CheckMeetingClaude
             | Request::RecoverMeetings { .. }
             | Request::RegenerateMeetingSummary { .. }
             | Request::TryMeetingSummary { .. }
