@@ -29,7 +29,7 @@ impl Tokens {
 #[serde(default, rename_all = "camelCase")]
 pub struct Spent {
     pub job: String,
-    /// `local`, `chatgpt`, `copilot`, or the name of the provider server.
+    /// `local`, `chatgpt`, `copilot`, `claude`, or the name of the provider server.
     pub engine: String,
     pub model: String,
     pub calls: u32,

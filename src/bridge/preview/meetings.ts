@@ -34,6 +34,8 @@ let nextMeeting = 32768;
 /** The plans of a sample device: a plan signs in four seconds after its code shows. */
 // `?meetings=models-ready` is signed in to Copilot too: it writes the summaries there (`desktop-types.ts`).
 const previewPlans = { chatgpt: previewQuery.get("meetings") === "chatgpt", copilot: ["copilot", "models-ready"].includes(previewQuery.get("meetings") ?? "") };
+/** Claude Code on the sample device: `?claude=ready`, `?claude=signed-out`, `?claude=expired` (it writes the summaries), `?claude=old` (its version must be updated), or not installed. It is ready some seconds after its terminal opens. */
+const previewClaude = { installed: ["ready", "signed-out", "expired", "old"].includes(previewQuery.get("claude") ?? ""), outdated: previewQuery.get("claude") === "old", signedIn: previewQuery.get("claude") === "ready", opened: undefined as number | undefined };
 let previewFlow: { plan: MeetingPlan; startedAt: number } | undefined;
 /**
  * The sample models: `?meetings=models-ready` has them all, and `?meetings=models-missing` has none of the transcription,
@@ -47,7 +49,7 @@ const previewModelsMissing = previewQuery.get("meetings") === "models-missing";
 const previewStart = previewModelsMissing ? Date.now() : undefined;
 const mac = previewedSystem().name === "macos";
 const previewModels: Record<MeetingModelKind, PreviewModel> = {
-  transcription: { name: "TinyASR", bytes: 38_016_698, seconds: previewModelsMissing ? 24 : 2, ready: !previewModelsMissing, moved: 0, running: previewStart },
+  transcription: { name: "Cohere Transcribe 2.0", bytes: 2_356_239_852, seconds: previewModelsMissing ? 24 : 2, ready: !previewModelsMissing, moved: 0, running: previewStart },
   voices: {
     name: mac ? "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD · Conv-TasNet · Nemotron 3" : "pyannote · WeSpeaker ResNet34 · Silero VAD",
     bytes: mac ? 177_995_409 : 66_825_643, seconds: previewModelsMissing ? 12 : 1, ready: !previewModelsMissing, moved: 0, running: previewStart,
@@ -105,8 +107,13 @@ const previewLibraryOpen = (): PreviewLibrary => {
   return previewLibrary();
 };
 function previewPlanState(): MeetingsPlans {
+  if (previewClaude.opened !== undefined) {
+    const waited = Date.now() - previewClaude.opened;
+    if (waited >= 3000) [previewClaude.installed, previewClaude.outdated] = [true, false];
+    if (waited >= 7000) previewClaude.signedIn = true;
+  }
   if (previewFlow && Date.now() - previewFlow.startedAt >= 4000) {
-    previewPlans[previewFlow.plan] = true;
+    if (previewFlow.plan !== "claude") previewPlans[previewFlow.plan] = true;
     previewFlow = undefined;
   }
   const flow: MeetingPlanFlow | null = previewFlow
@@ -117,6 +124,7 @@ function previewPlanState(): MeetingsPlans {
   return {
     chatgpt: { signedIn: previewPlans.chatgpt, usage: previewPlans.chatgpt ? { left: low ? 12 : 64, window: "week", resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400, unlimited: false } : null },
     copilot: { signedIn: previewPlans.copilot, usage: previewPlans.copilot ? { left: low ? 8 : 41, window: "credits", resetsAt: Math.floor(Date.now() / 1000) + 16 * 86400, unlimited: false } : null },
+    claude: { known: true, installed: previewClaude.installed, outdated: previewClaude.outdated, signedIn: previewClaude.signedIn, tier: previewClaude.signedIn ? "Max" : null, pays: false, usage: null },
     flow,
   };
 }
@@ -203,8 +211,8 @@ export async function getMeetingsState(): Promise<MeetingsState> {
     summaryInstructions: "You are a careful minute-taker. You write the summary of a meeting from its transcript, for people who were not there.\n\nWhat to write:\n- overview: two or three sentences with what matters most: the result of the meeting, what was decided, what is still open. Leave it empty when the meeting is trivial.\n- topics: group what was said by subject, in the order of the meeting, two to six of them. In each topic give the result, the reasons, the decisions, the questions that stayed open and what is blocked.\n- tasks: what someone has to do. Name the owner and the due date only when the transcript says them, or when the owner is the person who commits to it; never guess them.\n\nHow to write:\n- Write the content, not who said it: not \"Ana said that the budget grew\", but \"The budget grew by 10%\". Never write that something \"was discussed\": write what was concluded.\n- Name a person only when it matters: who decided, who owns a task, who disagreed.\n- Never start two items in a row with the same words, and do not open most points with the same impersonal form (in Spanish, \"Se acordó\", \"Se discutió\"): state the fact itself.\n- Merge related remarks into one point, and related points into one topic: a topic with a single point belongs inside another topic. Leave out small talk and repeats.\n- Each point must make sense on its own, without the others.\n- Write in the third person, in short plain sentences.",
     models,
     suggested: {
-      format: { chatgpt: "gpt-6-luna", copilot: "gpt-5-mini" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.6" }, slides: { chatgpt: "gpt-6.2-sol", copilot: "claude-haiku-5.5" },
-      effort: { format: { chatgpt: "low", copilot: "low" }, summary: { chatgpt: "low", copilot: "medium" }, slides: { chatgpt: "low", copilot: "low" } },
+      format: { chatgpt: "gpt-6-luna", copilot: "gpt-5-mini", claude: "haiku" }, summary: { chatgpt: "gpt-6.2-sol", copilot: "claude-sonnet-5.6", claude: "sonnet" }, slides: { chatgpt: "gpt-6.2-sol", copilot: "claude-haiku-5.5", claude: "sonnet" },
+      effort: { format: { chatgpt: "low", copilot: "low", claude: "low" }, summary: { chatgpt: "low", copilot: "medium", claude: "medium" }, slides: { chatgpt: "low", copilot: "low", claude: "low" } },
       openrouter: { format: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"], summary: ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"], slides: ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"] },
     },
     plans: previewPlanState(),
@@ -351,6 +359,9 @@ export async function getMeetingBalance(server: string): Promise<MeetingBalance 
 export async function listMeetingModels(from: { plan: MeetingPlan } | { server: string }): Promise<MeetingModel[]> {
   previewGate("listMeetingModels");
   await new Promise(resolve => setTimeout(resolve, 300));
+  if ("plan" in from && from.plan === "claude") {
+    return ([["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]] as const).map(([id, name]) => ({ id, name, efforts: ["low", "medium", "high"] }));
+  }
   // A Copilot plan lists what each model costs, the cheapest first.
   if ("plan" in from && from.plan === "copilot") {
     // `?usage=low` shows an account billed by tokens: two prices for a million tokens.
@@ -412,8 +423,17 @@ export async function cancelMeetingPlanSignIn(): Promise<void> {
   previewFlow = undefined;
 }
 
+export async function connectMeetingClaude(): Promise<void> {
+  previewGate("connectMeetingClaude");
+  previewClaude.opened = Date.now();
+}
+
+export async function checkMeetingClaude(): Promise<MeetingsPlans> {
+  return previewPlanState();
+}
+
 export async function signOutMeetingPlan(plan: MeetingPlan): Promise<void> {
-  previewPlans[plan] = false;
+  if (plan !== "claude") previewPlans[plan] = false;
 }
 
 export async function updateMeetingSummary(): Promise<void> {

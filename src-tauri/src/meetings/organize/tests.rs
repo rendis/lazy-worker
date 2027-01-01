@@ -317,7 +317,7 @@ fn the_classifier_prompt_keeps_the_meeting_as_data_and_the_answer_is_read_loosel
     let fixed = classify::prompt(&classify::Input { fixed: org.kind("daily").as_ref(), ..input });
     assert!(fixed.system.contains("already known"));
 
-    let answer = classify::parse("Here you go:\n```json\n{\"type\":\"daily\",\"newType\":{\"en\":\"Board\",\"es\":\"Junta\"},\"tags\":[\"presupuesto\",\" \"],\"newTags\":[{\"name\":\"#Nube Híbrida\",\"lines\":[3,4,\"x\"]}],\"title\":\"  Avance   del sprint \"}\n```").unwrap();
+    let answer = classify::parse("Here you go:\n```json\n{\"type\":\"daily\",\"newType\":{\"en\":\"Board\",\"es\":\"Junta\"},\"tags\":[\"presupuesto\",\" \"],\"newTags\":[{\"name\":\"#Nube Híbrida\",\"lines\":[3,\"4\",\"x\"]}],\"title\":\"  Avance   del sprint \"}\n```").unwrap();
     assert_eq!(answer.kind.as_deref(), Some("daily"));
     assert_eq!(answer.new_kind, Some(("Board".into(), "Junta".into())));
     assert_eq!(answer.proposed.tags, ["presupuesto"]);

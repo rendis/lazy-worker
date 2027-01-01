@@ -46,7 +46,7 @@
   },
   "bundle": {
     "active": true,
-    "resources": { "../LICENSE": "LICENSE", "src/meetings/LICENSE-anarlog.txt": "LICENSE-anarlog.txt", "src/meetings/LICENSE-tinyasr.txt": "LICENSE-tinyasr.txt" },
+    "resources": { "../LICENSE": "LICENSE", "src/meetings/LICENSE-anarlog.txt": "LICENSE-anarlog.txt", "src/meetings/LICENSE-tinyasr.txt": "LICENSE-tinyasr.txt", "src/meetings/LICENSE-transcribe-cpp.txt": "LICENSE-transcribe-cpp.txt" },
     "icon": [
       "icons/icon.png",
       "icons/icon.icns",

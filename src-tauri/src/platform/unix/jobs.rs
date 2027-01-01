@@ -2,7 +2,7 @@
 
 use crate::platform::{Code, Io, Job, Jobs, ProcessId, Run};
 use std::{
-    io::{PipeReader, Read},
+    io::{PipeReader, Read, Write},
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     thread,
@@ -51,6 +51,11 @@ impl Jobs for Groups {
                 command.stdin(Stdio::null()).stdout(second).stderr(writer);
                 output = Some(reader);
             }
+            Io::Piped => {
+                let (reader, writer) = std::io::pipe().map_err(|_| FAILED)?;
+                command.stdin(Stdio::piped()).stdout(writer).stderr(Stdio::null());
+                output = Some(reader);
+            }
         }
         let child = command.process_group(0).spawn().map_err(|_| FAILED)?;
         // `command` ends here, so the job holds the only write ends and the reader sees the end.
@@ -70,6 +75,10 @@ impl Job for Group {
         ProcessId(self.child.id())
     }
 
+    fn input(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.child.stdin.take().map(|writer| Box::new(writer) as _)
+    }
+
     fn output(&mut self) -> Option<Box<dyn Read + Send>> {
         self.output.take().map(|reader| Box::new(reader) as _)
     }
@@ -87,5 +96,26 @@ impl Job for Group {
         }
         self.signal(libc::SIGKILL);
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn a_piped_job_reads_its_input_to_the_end_and_gives_only_what_it_prints() {
+        let args = ["-c", "echo no >&2; cat; echo end"].map(OsString::from).to_vec();
+        let mut job = Groups.start(&Run { program: "/bin/sh".into(), args, env: Vec::new(), cwd: None, io: Io::Piped }).unwrap();
+        // More than a pipe holds, so both ends have to move at the same time.
+        let text = "año\n".repeat(100_000);
+        let (mut input, sent) = (job.input().unwrap(), text.clone());
+        let writer = thread::spawn(move || input.write_all(sent.as_bytes()));
+        let mut read = String::new();
+        job.output().unwrap().read_to_string(&mut read).unwrap();
+        writer.join().unwrap().unwrap();
+        assert!(read == format!("{text}end\n"));
+        job.end(Duration::from_secs(1));
     }
 }

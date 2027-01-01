@@ -81,7 +81,7 @@ Lazy Worker brings all four into **one calm, native macOS workspace** — sharin
     <td width="50%" valign="top">
       <a href="#meetings"><img src="docs/images/screens/meetings.png" width="100%" alt="Meetings view showing an encrypted meeting summary, source citations, tasks, and side-by-side transcript with captured shared screens"></a>
       <h3>Meetings — Built-in local encrypted notes</h3>
-      <p>Optional on-device meeting companion: transcribes locally with TinyASR (no audio kept once a meeting is processed), separates voices, captures shared slides, writes cited summaries, and encrypts everything, with Touch ID or your password to open it if you want.</p>
+      <p>Optional on-device meeting companion: transcribes locally with Cohere Transcribe (no audio kept once a meeting is processed), separates voices, captures shared slides, writes cited summaries, and encrypts everything, with Touch ID or your password to open it if you want.</p>
       <p><a href="#meetings">Details</a> · <a href="docs/user-guide.md#meetings">Watch Miga clip →</a></p>
     </td>
   </tr>
@@ -173,9 +173,9 @@ Two focused macOS power tools grouped under one view — each with its own timer
 An optional, private meeting notebook built right in — no bots joining your calls and no audio kept once a meeting is processed.
 
 - **No audio kept, no bot in the call:** captures the meeting app and microphone with WebRTC AEC3 echo cancellation, auto-detects Zoom, Meet, and Teams, and always asks before recording unless you opt in.
-- **Local speech &amp; speaker recognition:** uses TinyASR on your device, separates speakers, learns your voiceprint (**Your voice**), and lets you rename or merge voices across meetings. On Mac, Meetings checks overlapping voices again after you stop recording.
+- **Local speech &amp; speaker recognition:** uses Cohere Transcribe 2.0 on your device, separates speakers, learns your voiceprint (**Your voice**), and lets you rename or merge voices across meetings. On Mac, Meetings checks overlapping voices again after you stop recording.
 - **Live floating companion:** take notes or follow the live transcript and running summary in a transparent panel in three sizes (pill, standard, expanded) with one ⋯ menu, hidden during screen sharing.
-- **Cited summaries &amp; encrypted library:** topics, people chips, source circles, and **Tasks** under who does each one, with what is on you first, written by your ChatGPT/Copilot plan (with quota tracking), any OpenAI-compatible/BYOK provider, or your own Ollama or LM Studio — only text is sent, never images or audio. Meetings get a type, tags, and a folder by themselves (with Undo and **Reorganize**), search by meaning or words (`⌘K`), and show their tasks in Home.
+- **Cited summaries &amp; encrypted library:** topics, people chips, source circles, and **Tasks** under who does each one, with what is on you first, written by your ChatGPT/Copilot plan (with quota tracking), your Claude plan through Claude Code, any OpenAI-compatible/BYOK provider, or your own Ollama or LM Studio — only text is sent, never images or audio. Meetings get a type, tags, and a folder by themselves (with Undo and **Reorganize**), search by meaning or words (`⌘K`), and show their tasks in Home.
 
 <p align="center">
   <img src="docs/images/screens/floating.png" width="760" alt="Floating meeting window displaying live speaker-labeled transcript beside a running summary">
@@ -188,12 +188,12 @@ An optional, private meeting notebook built right in — no bots joining your ca
 - Records a call in progress with one click, and asks for the audio source only when it sees no call or several. Notes-only mode works even without speech models.
 - Asks before recording when Zoom, Meet, or Teams opens the microphone (a notice that closes by itself counts as "Not now"), or records automatically if you choose. Only the person at the device starts a recording.
 - Previews the floating window with sample content before a call. Adjust transparency and text size, edit and highlight notes, or read the transcript and summary together. Pause, resume, and stop in all three sizes.
-- Transcribes locally with TinyASR (38 MB). Automatic detects Spanish or English. In **Two languages**, choose any pair of English, Spanish, Italian and Portuguese.
+- Transcribes locally with Cohere Transcribe 2.0 (2.4 GB). Automatic detects Spanish or English. In **Two languages**, choose any pair of Spanish, English, Portuguese, French, German, Italian, Dutch, Polish and Japanese.
 - Shows missing audio inline in the transcript, with a dismissible banner for long gaps, and lets you retry transcription during recording. **Record** says Preparing until the live view opens, and the spoken language stays locked while recording.
 - Lists **Participants** alongside the summary and transcript. Search saved voices, enter a name, choose **That’s me**, or confirm a merge when one person appears twice.
 - Captures shared screens cropped to their content area and only when they change. Never keeps faces, and never sends pictures to the AI engine.
 - Writes a running summary and a final summary whose items link directly to the transcript lines they came from. Choose update frequency and summary language. Regenerate the summary beside the tabs (with another model if you like) or use **Process again**; each meeting lists its **Usage**.
-- Supports ChatGPT or Copilot plans (choose model and reasoning effort separately for live text and summaries, view remaining quota and renewal date, and configure low-quota behavior), BYOK providers (including custom OpenAI-compatible endpoints), or a local on-device model.
+- Supports ChatGPT or Copilot plans (choose model and reasoning effort separately for live text and summaries, view remaining quota and renewal date, and configure low-quota behavior), your Claude plan through your own Claude Code (summaries only), BYOK providers (including custom OpenAI-compatible endpoints), or a local on-device model.
 - Mark important transcript lines live so the summary covers every marked line. Text correction runs once at the end of the meeting; turn on live correction to run it while you record.
 - Types, tags, and folders by rule when a meeting ends (turn it off for one-tap suggestions); **Reorganize** proposes a new tree from your criteria and can be undone.
 - Learns your voice from a short reading (**Your voice**); the voiceprint stays inside the encrypted store.

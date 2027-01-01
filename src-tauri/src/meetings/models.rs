@@ -1,7 +1,7 @@
 //! The models that transcription needs, downloaded on demand by the app (never by the helper) from the official
 //! repositories, pinned by address and SHA-256, into the app's config folder. They are public files, not meeting data.
 //!
-//! - Speech: Telegram TinyASR, its voice activity detector and language detector.
+//! - Speech: Cohere Transcribe 2.0 in 8 bits for transcribe.cpp, and the language detector of Telegram TinyASR.
 //! - Search: EmbeddingGemma 300M (Q8_0), from `ggml-org/embeddinggemma-300M-GGUF` at a pinned commit. It comes when the
 //!   person turns on search by meaning.
 //! - Voices: the pyannote segmentation model and the WeSpeaker ResNet34 embedding model, from the official
@@ -20,7 +20,7 @@
 //! descriptor that it hands to the helper (`open`), and a file that does not match is deleted.
 
 use super::model::{ModelKind, ModelState, ModelStatus, Models};
-use crate::platform::{meeting_screen::ScreenModels, Code, ModelFiles, SpeakerEngine, SpeakerModels, SpeechFiles};
+use crate::platform::{free_space, meeting_screen::ScreenModels, Code, ModelFiles, SpeakerEngine, SpeakerModels, SpeechFiles};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -38,6 +38,8 @@ use std::{
 pub const MISSING: Code = "meetingsModelsMissing";
 pub const CORRUPT: Code = "meetingsModelCorrupt";
 pub const DOWNLOAD_FAILED: Code = "meetingsModelDownloadFailed";
+/// There is no room for the files. Only the person can fix it, so a download that ends with it does not try again.
+pub const NO_SPACE: Code = "meetingsModelNoSpace";
 pub const BUSY: Code = "meetingsModelBusy";
 
 /// A read of the body that waits this long means the connection stalled.
@@ -102,25 +104,20 @@ const RETIRED_SPEECH: &[&str] = &[
     "speech/parakeet/decoder.int8.onnx",
     "speech/parakeet/joiner.int8.onnx",
     "speech/parakeet/tokens.txt",
+    "speech/tinyasr/en-es-it-pt.tzf.gz",
+    "speech/tinyasr/silero_vad.onnx.gz",
 ];
 
 pub const SPEECH: Item = Item {
-    file: "speech/tinyasr/en-es-it-pt.tzf.gz",
-    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",
-    sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
-    size: 32_201_841,
+    file: "speech/cohere/cohere-transcribe-2.0-Q8_0.gguf",
+    url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf",
+    sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+    size: 2_352_361_856,
     archive: None,
 };
 
-pub const TINY_VAD: Item = Item {
-    file: "speech/tinyasr/silero_vad.onnx.gz",
-    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
-    sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
-    size: 1_936_861,
-    archive: None,
-};
-
-pub const TINY_LID: Item = Item {
+/// The language detector of TinyASR, which knows who speaks Spanish and who speaks English in a couple of seconds.
+pub const SPEECH_LANGUAGE: Item = Item {
     file: "speech/tinyasr/tinylid.bin.gz",
     url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
     sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
@@ -249,7 +246,7 @@ pub const SPEAKERS: &[Item] = match crate::platform::SPEAKER_ENGINE {
 /// The names of the models behind each row, one source for every place that shows them.
 pub fn name(kind: ModelKind) -> &'static str {
     match kind {
-        ModelKind::Transcription => "TinyASR",
+        ModelKind::Transcription => "Cohere Transcribe 2.0",
         ModelKind::Voices if crate::platform::OVERLAP_REVIEW => "pyannote community-1 · WeSpeaker ResNet34 · Silero VAD · Conv-TasNet · Nemotron 3",
         ModelKind::Voices => "pyannote · WeSpeaker ResNet34 · Silero VAD",
         ModelKind::Embedding => "EmbeddingGemma 300M (Gemma 3)",
@@ -266,7 +263,7 @@ pub(super) fn items(kind: ModelKind) -> &'static [&'static Item] {
     }
 }
 
-pub const TRANSCRIPTION: [&Item; 3] = [&SPEECH, &TINY_VAD, &TINY_LID];
+pub const TRANSCRIPTION: [&Item; 2] = [&SPEECH, &SPEECH_LANGUAGE];
 pub(super) static TRACK_FILES: LazyLock<Vec<&'static Item>> = LazyLock::new(|| {
     if crate::platform::OVERLAP_REVIEW { std::iter::once(&SEPARATOR).chain(&NEMOTRON).collect() } else { Vec::new() }
 });
@@ -473,8 +470,10 @@ impl ModelStore {
             // the state stays "downloading", and nobody has to press anything.
             let mut attempt = 0;
             let result = loop {
-                let result = missing.iter().filter(|item| !this.present(item)).try_for_each(|item| this.fetch(item, &done, &stop));
-                if result.is_ok() || stop.load(Ordering::Relaxed) != GO || !RETRY_ALONE {
+                let result = this.room(&missing, free_space).and_then(|()| {
+                    missing.iter().filter(|item| !this.present(item)).try_for_each(|item| this.fetch(item, &done, &stop))
+                });
+                if result.is_ok() || result == Err(NO_SPACE) || stop.load(Ordering::Relaxed) != GO || !RETRY_ALONE {
                     break result;
                 }
                 let until = Instant::now() + retry_after(attempt);
@@ -520,6 +519,18 @@ impl ModelStore {
         Ok(())
     }
 
+    /// Whether the disk has room for what `items` still have to write, where `free` says the bytes left in a folder.
+    fn room(&self, items: &[&'static Item], free: impl Fn(&Path) -> Option<u64>) -> Result<(), Code> {
+        let part = |item: &Item| fs::metadata(self.path(item).with_extension("part")).map_or(0, |meta| meta.len());
+        let needed: u64 = items.iter().filter(|item| !self.present(item)).map(|item| item.size.saturating_sub(part(item))).sum();
+        // The folder of the models may not be there yet: its disk is the one of the folder that will hold it.
+        let folder = self.dir.ancestors().find(|folder| folder.is_dir());
+        match folder.and_then(free) {
+            Some(left) if left < needed => Err(NO_SPACE),
+            _ => Ok(()),
+        }
+    }
+
     fn fetch(&self, item: &Item, done: &AtomicU64, stop: &AtomicU8) -> Result<(), Code> {
         crate::preferences::prepare(&self.dir).map_err(|_| DOWNLOAD_FAILED)?;
         let target = self.path(item);
@@ -541,7 +552,7 @@ impl ModelStore {
                     let before = fs::metadata(&part).map_or(0, |meta| meta.len());
                     match download_to(&client, item.url, &part, item.size, item.sha256, done, stop) {
                         Ok(()) => break,
-                        Err(code) if stop.load(Ordering::Relaxed) != GO => return Err(code),
+                        Err(code) if stop.load(Ordering::Relaxed) != GO || code == NO_SPACE => return Err(code),
                         Err(code) if retries < RETRIES => {
                             retries += 1;
                             if fs::metadata(&part).map_or(0, |meta| meta.len()) <= before && retries > 1 {
@@ -570,9 +581,8 @@ impl ModelStore {
     pub fn open(&self) -> Result<ModelFiles, Code> {
         Ok(ModelFiles {
             speech: SpeechFiles {
-                pack: self.open_checked(&SPEECH)?,
-                vad: self.open_checked(&TINY_VAD)?,
-                lid: self.open_checked(&TINY_LID)?,
+                model: self.open_checked(&SPEECH)?,
+                language: self.open_checked(&SPEECH_LANGUAGE)?,
             },
             separator: None,
             voice_segmentation: self.open_checked(&VOICE_SEGMENTATION)?,
@@ -735,6 +745,14 @@ fn check(bytes: &[u8], size: u64, sha256: &str) -> Result<(), Code> {
     if bytes.len() as u64 == size && hex(&Sha256::digest(bytes)) == sha256 { Ok(()) } else { Err(DOWNLOAD_FAILED) }
 }
 
+/// Why a file could not be written.
+fn unwritten(error: &io::Error) -> Code {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => NO_SPACE,
+        _ => DOWNLOAD_FAILED,
+    }
+}
+
 /// Writes what `reader` gives to `part` (private), after what is there when `resume` is set, and keeps the file only when
 /// its size and hash are the pinned ones. A whole file that is wrong, or a longer one, is deleted. A body that ends
 /// short or fails leaves the part, to be resumed.
@@ -776,9 +794,9 @@ fn write_checked(reader: &mut impl Read, part: &Path, size: u64, sha256: &str, r
             return Err(DOWNLOAD_FAILED);
         }
         sha.update(&buffer[..read]);
-        file.write_all(&buffer[..read]).map_err(|_| DOWNLOAD_FAILED)?;
+        file.write_all(&buffer[..read]).map_err(|error| unwritten(&error))?;
     }
-    file.sync_all().map_err(|_| DOWNLOAD_FAILED)?;
+    file.sync_all().map_err(|error| unwritten(&error))?;
     if total == size && hex(&sha.finalize()) == sha256 {
         Ok(())
     } else {
@@ -876,7 +894,7 @@ mod tests {
         for item in TRANSCRIPTION.iter().chain(VOICE_FILES.iter()) {
             assert!(item.url.starts_with("https://"));
         }
-        assert_eq!(total(ModelKind::Transcription), 38_016_698);
+        assert_eq!(total(ModelKind::Transcription), 2_356_239_852);
         assert_eq!(total(ModelKind::Voices), 6_958_444 + 26_530_589 + 643_854 + SPEAKERS.iter().map(|item| item.size).sum::<u64>() + TRACK_FILES.iter().map(|item| item.size).sum::<u64>());
         use meetings_wire::speakers::{MODEL_FILES, NEMOTRON_FILES, SPEAKRS_FILES};
         assert_eq!((FLUIDAUDIO.len(), SPEAKRS.len()), (MODEL_FILES.len(), SPEAKRS_FILES.len()));
@@ -1203,6 +1221,24 @@ mod tests {
         }));
         store.download(ModelKind::Voices).unwrap();
         assert_eq!(heard.recv_timeout(crate::test_support::WAIT_BOUND), Ok((ModelKind::Voices, Ok(()), 0)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_model_that_does_not_fit_on_the_disk_says_so() {
+        let dir = folder("room");
+        let store = ModelStore::new(dir.join("not-yet"));
+        assert_eq!(store.room(&TRANSCRIPTION, |_| Some(1 << 30)), Err(NO_SPACE));
+        assert_eq!(store.room(&TRANSCRIPTION, |_| Some(3 << 30)), Ok(()));
+        assert_eq!(store.room(&TRANSCRIPTION, |_| None), Ok(()), "a disk that cannot be asked does not stop the download");
+        // What an earlier download left does not need its room again.
+        let part = store.path(&SPEECH).with_extension("part");
+        fs::create_dir_all(part.parent().unwrap()).unwrap();
+        File::create(&part).unwrap().set_len(SPEECH.size - 1000).unwrap();
+        assert_eq!(store.room(&[&SPEECH], |_| Some(1000)), Ok(()));
+        assert_eq!(store.room(&[&SPEECH], |_| Some(999)), Err(NO_SPACE));
+        assert_eq!(unwritten(&io::ErrorKind::StorageFull.into()), NO_SPACE);
+        assert_eq!(unwritten(&io::ErrorKind::PermissionDenied.into()), DOWNLOAD_FAILED);
         let _ = fs::remove_dir_all(dir);
     }
 

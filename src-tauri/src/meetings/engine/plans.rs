@@ -61,6 +61,8 @@ pub fn sign_in_page(plan: Plan) -> String {
     match plan {
         Plan::Chatgpt => format!("{}/codex/device", endpoints.chatgpt_auth),
         Plan::Copilot => format!("{}/login/device", endpoints.github),
+        // Claude Code signs in by itself: this is where its maker says how to install it.
+        Plan::Claude => super::claude::SETUP_PAGE.into(),
     }
 }
 
@@ -173,6 +175,8 @@ pub struct FlowView {
 pub struct PlansState {
     pub chatgpt: PlanState,
     pub copilot: PlanState,
+    /// Filled by `Engines::plans_state`: this module holds no session of Claude Code.
+    pub claude: super::claude::ClaudeState,
     pub flow: Option<FlowView>,
 }
 
@@ -214,6 +218,7 @@ fn account(plan: Plan) -> &'static str {
     match plan {
         Plan::Chatgpt => "chatgpt",
         Plan::Copilot => "copilot",
+        Plan::Claude => "claude",
     }
 }
 
@@ -258,6 +263,9 @@ impl Plans {
 
     /// The saved sign-in, from memory or the Keychain.
     fn load(&self, plan: Plan) -> Option<Stored> {
+        if plan == Plan::Claude {
+            return None;
+        }
         let mut inner = self.inner.lock().unwrap();
         if !inner.stored.contains_key(account(plan)) {
             // A store that did not answer is no sign-out: the next call asks again.
@@ -302,7 +310,7 @@ impl Plans {
             failed: flow.failed,
             seconds_left: FLOW_LIFE.saturating_sub(flow.started.elapsed()).as_secs(),
         });
-        PlansState { chatgpt: state(Plan::Chatgpt), copilot: state(Plan::Copilot), flow }
+        PlansState { chatgpt: state(Plan::Chatgpt), copilot: state(Plan::Copilot), claude: Default::default(), flow }
     }
 
     /// A token for one request. A token that ends within a minute is renewed first. Without a sign-in, `SIGNED_OUT`.
@@ -334,6 +342,7 @@ impl Plans {
         let renewed = match plan {
             Plan::Chatgpt => self.renew_chatgpt(&client, &refresh, &stored),
             Plan::Copilot => self.renew_copilot(&client, &refresh, &stored),
+            Plan::Claude => Err(SIGNED_OUT),
         }
         .map_err(|code| if route.as_ref().is_some_and(crate::providers::EngineRoute::failed) { super::EXIT_OFFLINE } else { code })?;
         // A Keychain that refuses leaves the tokens in memory for this session.
@@ -382,12 +391,16 @@ impl Plans {
     /// Starts the sign-in of a plan. The call returns the code that the person types; a thread waits for them to finish. A
     /// new start replaces the one that waits.
     pub fn start(self: &Arc<Self>, plan: Plan) -> Result<FlowView, Code> {
+        if plan == Plan::Claude {
+            return Err("badRequest");
+        }
         self.nudge.store(false, Ordering::Relaxed);
         let route = self.way_out()?;
         let client = upstream_client(route.as_ref().map(crate::providers::EngineRoute::proxy), CALL).map_err(|_| FAILED)?;
         let (code, wait) = match plan {
             Plan::Chatgpt => self.chatgpt_code(&client),
             Plan::Copilot => self.copilot_code(&client),
+            Plan::Claude => Err("badRequest"),
         }
         .map_err(|code| if route.as_ref().is_some_and(crate::providers::EngineRoute::failed) { super::EXIT_OFFLINE } else { code })?;
         let id = {
@@ -458,6 +471,7 @@ impl Plans {
             let step = match plan {
                 Plan::Chatgpt => self.chatgpt_poll(client, code)?,
                 Plan::Copilot => self.copilot_poll(client, code)?,
+                Plan::Claude => return Err(SIGN_IN_FAILED),
             };
             match step {
                 Poll::Pending => {}
@@ -617,6 +631,7 @@ impl Plans {
                     self.inner.lock().unwrap().usage.insert(account(plan), (usage, Instant::now()));
                 }
             }
+            Plan::Claude => {}
         }
         self.usage(plan)
     }

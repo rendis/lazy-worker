@@ -1,4 +1,4 @@
-import type { MeetingRole, MeetingsSettings, MeetingsState, ProviderServerState } from "../bridge/desktop";
+import type { MeetingPlan, MeetingRole, MeetingsSettings, MeetingsState, ProviderServerState } from "../bridge/desktop";
 import type { Message } from "../i18n/messages";
 
 /** The jobs of Meetings that a service does, and what the settings say of them. */
@@ -8,11 +8,28 @@ export const roleFlag: Record<MeetingRole, "formatEnabled" | "summariesEnabled" 
   format: "formatEnabled", summary: "summariesEnabled", slides: "sharedScreens",
 };
 
+/** Whether a plan is known to have no session. Claude Code says nothing until it was asked. */
+export function planSignedOut(state: MeetingsState | undefined, plan: MeetingPlan): boolean {
+  const found = state?.plans[plan];
+  return found?.signedIn === false && (plan !== "claude" || state!.plans.claude.known);
+}
+
+/** What the button of each problem of Claude Code says. */
+const claudeAsks: Partial<Record<Message, Message>> = { problemClaude: "meetingsPlanSignIn", problemClaudeMissing: "claudeInstall", problemClaudeOld: "claudeUpdate" };
+export const claudeAsk = (problem: Message | undefined): Message | undefined => problem && claudeAsks[problem];
+
+/** The problems that a sign-in ends, or what comes before it in Claude Code. */
+export const asksSignIn = (problem: Message | undefined) => problem === "problemSignedOut" || (problem !== undefined && problem in claudeAsks);
+
 /** What keeps the service of a job from working, apart from a model: a plan whose sign-in ended, a provider that is gone. */
 export function roleProblem(role: MeetingRole, settings: MeetingsSettings, state: MeetingsState | undefined, servers: ProviderServerState[]): Message | undefined {
   if (!state) return undefined;
   const { engine } = settings[role];
-  if (engine.kind === "plan" && !state.plans[engine.plan].signedIn) return "problemSignedOut";
+  if (engine.kind === "plan" && planSignedOut(state, engine.plan)) {
+    if (engine.plan !== "claude") return "problemSignedOut";
+    const { installed, outdated } = state.plans.claude;
+    return !installed ? "problemClaudeMissing" : outdated ? "problemClaudeOld" : "problemClaude";
+  }
   if (engine.kind === "provider" && !servers.some(server => server.id === engine.server)) return "problemProvider";
   return undefined;
 }

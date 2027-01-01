@@ -53,6 +53,12 @@ pub(super) async fn run(
             app.state::<crate::platform::System>().web_page.open(&meetings::engine::plans::sign_in_page(plan))?;
             Ok(Value::Null)
         }
+        Request::ConnectMeetingClaude => {
+            let claude = controller.lock().map_err(crate::journal::because("workerUnavailable"))?.meetings.engines().claude().clone();
+            let terminal = app.state::<crate::platform::System>().terminal.clone();
+            tauri::async_runtime::spawn_blocking(move || claude.connect(terminal.as_ref())).await.map_err(crate::journal::because("workerUnavailable"))??;
+            Ok(Value::Null)
+        }
         Request::CopyMeetingText { text } => crate::clipboard::write_concealed(&text).map(|()| Value::Null),
         Request::OpenMeetingInApp { id } => {
             if !meetings::model::valid_id(&id) {
@@ -73,6 +79,7 @@ pub(super) async fn run(
         | Request::StartMeetingPlanSignIn { .. }
         | Request::PollMeetingPlanSignIn
         | Request::RefreshMeetingPlanUsage
+        | Request::CheckMeetingClaude
         | Request::ListMeetingModels { .. }
         | Request::GetMeetingBalance { .. }) => {
             let (app, remote) = (app.clone(), matches!(origin, Origin::Remote(_)));

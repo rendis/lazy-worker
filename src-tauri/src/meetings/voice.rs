@@ -359,7 +359,7 @@ impl Enrollment {
                         let window = samples[samples.len().saturating_sub(HEAR_SECONDS * SAMPLE_RATE as usize)..].to_vec();
                         fresh = 0;
                         job = Some(scope.spawn(move || {
-                            let heard = taken.hear_now(&window, language, "");
+                            let heard = taken.hear_now(&window, language, 0);
                             (taken, Answer::Heard(heard))
                         }));
                     }

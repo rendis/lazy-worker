@@ -8,7 +8,7 @@ import type { Message } from "../i18n/messages";
 export type Need = { kind: MeetingModelKind; job: Message; model: MeetingsModelState; essential: boolean };
 
 /**
- * TinyASR and Voices are required to record. Shared screens and search can finish downloading later.
+ * Speech and Voices are required to record. Shared screens and search can finish downloading later.
  */
 export function needs(settings: MeetingsSettings, models: MeetingsState["models"] | undefined): Need[] {
   if (!models) return [];
@@ -31,5 +31,5 @@ export function progressOf(list: Need[]) {
   return { open, all, left, share: all ? 1 - left / all : 1, moving, paused, started: moving || paused };
 }
 
-/** Whether a recording can start: TinyASR and Voices are here. */
+/** Whether a recording can start: the speech model and Voices are here. */
 export const canRecord = (list: Need[]) => list.filter(need => need.essential).every(need => need.model.status === "ready");

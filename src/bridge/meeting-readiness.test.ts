@@ -35,7 +35,7 @@ const settings = (overrides: Partial<MeetingsSettings> = {}): MeetingsSettings =
   ...overrides,
 });
 
-test("needs includes only TinyASR for speech and follows the sharedScreens toggle, and never a summary model", () => {
+test("needs includes one model for speech and follows the sharedScreens toggle, and never a summary model", () => {
   assert.deepEqual(needs(settings(), undefined), []);
 
   const base = needs(settings(), allModels());

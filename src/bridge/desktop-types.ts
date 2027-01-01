@@ -421,7 +421,8 @@ export type Status = {
 export type Statuses = Record<ToolId, Status>;
 
 /** The settings of Meetings, as `meetings::Settings` keeps them in the preferences. Only the person at the device changes them. */
-export type MeetingPlan = "chatgpt" | "copilot";
+/** `claude` is Claude Code, the program of the person with its own session: it writes the summaries only. */
+export type MeetingPlan = "chatgpt" | "copilot" | "claude";
 /** The part of a meeting that a copy takes. */
 export type MeetingCopy = "summary" | "transcript";
 
@@ -464,7 +465,7 @@ export type MeetingsSettings = {
   summaryInstructions: string | null;
   /** What people speak in the meetings: the transcription writes only in these languages. `auto` is Spanish and English. */
   spokenLanguage: "auto" | "es" | "en" | "pair";
-  /** The two languages of `pair` (TinyASR language codes). */
+  /** The two languages of `pair` (codes of `spokenPairable`). */
   spokenPair: [string, string];
   /** How the person's own name reads in an export ("Tu voz"); `null` writes "Yo" / "Me". Bounded to 60 characters. */
   ownerName: string | null;
@@ -501,9 +502,11 @@ export type MeetingsModelState = { name: string; status: "missing" | "downloadin
 export type MeetingModelKind = "transcription" | "voices" | "embedding" | "screens";
 /** The sign-in that waits for the person: the code they type at `url`. `failed` is the message key of why it ended. */
 export type MeetingPlanFlow = { plan: MeetingPlan; userCode: string; url: string; failed: string | null; secondsLeft: number };
-/** The plans that sign in inside the app. No token reaches the view. */
+/** The plans: ChatGPT and Copilot sign in inside the app, and Claude Code by itself. No token reaches the view. */
 export type MeetingPlanState = { signedIn: boolean; /** As of the last read; `null` while not known. */ usage: MeetingUsage | null };
-export type MeetingsPlans = { chatgpt: MeetingPlanState; copilot: MeetingPlanState; flow: MeetingPlanFlow | null };
+/** Claude Code on this device. Until `known` the rest says nothing. `tier` is the name of its plan, `pays` a session that bills by use, and `outdated` a version that must be updated first. */
+export type MeetingClaudeState = MeetingPlanState & { known: boolean; installed: boolean; outdated: boolean; tier: string | null; pays: boolean };
+export type MeetingsPlans = { chatgpt: MeetingPlanState; copilot: MeetingPlanState; claude: MeetingClaudeState; flow: MeetingPlanFlow | null };
 /** What the Meetings view reads about this device (`meetings::State`). `reason` says why a device cannot follow meetings. */
 export type MeetingsState = {
   supported: boolean;
@@ -950,8 +953,10 @@ export type DevicesOverview = {
 
 // The sample workspace is already set up unless the preview is testing a fresh profile.
 const preparedPreview = !new URLSearchParams(location.search).has("first-use");
+/** `?claude=expired`: the sample writes its summaries with Claude Code, whose session ended. */
 /** `?meetings=copilot`: the sample writes its summaries with a Copilot plan (Claude Sonnet 5.5, medium effort). */
 // `?meetings=copilot` has the Copilot plan as the engine, and `?meetings=models-ready` too, since nothing may be missing there.
+const previewClaude = new URLSearchParams(location.search).get("claude") === "expired";
 const previewCopilot = ["copilot", "models-ready"].includes(new URLSearchParams(location.search).get("meetings") ?? "");
 
 export const defaults: Preferences = {
@@ -994,7 +999,7 @@ export const defaults: Preferences = {
     ownerName: null,
     format: { engine: { kind: "unset" }, effort: null },
     formatEnabled: true,
-    summary: previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "unset" }, effort: null },
+    summary: previewClaude ? { engine: { kind: "plan", plan: "claude" }, effort: "medium" } : previewCopilot ? { engine: { kind: "plan", plan: "copilot", model: "claude-sonnet-5.5" }, effort: "medium" } : { engine: { kind: "unset" }, effort: null },
     summariesEnabled: true,
     slides: { engine: { kind: "unset" }, effort: null },
     liveFormat: false,

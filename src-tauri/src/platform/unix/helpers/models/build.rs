@@ -1,4 +1,4 @@
-//! Compile the pinned TinyASR library. On macOS the App Sandbox also requires an embedded Info.plist.
+//! Compile the pinned TinyASR library, which finds the language that a person speaks. On macOS the App Sandbox also requires an embedded Info.plist.
 use std::{env, fs, path::PathBuf, process::Command};
 
 mod tinyasr;
@@ -45,5 +45,10 @@ fn main() {
         let plist = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir")).join("Info.plist");
         println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
         println!("cargo:rerun-if-changed=Info.plist");
+        // ggml asks which macOS runs (`@available`). Rust links with no default libraries, so the one that answers is named here.
+        let clang = Command::new("xcrun").args(["clang", "--print-resource-dir"]).output().expect("Could not run clang");
+        let folder = String::from_utf8(clang.stdout).expect("clang resource folder");
+        println!("cargo:rustc-link-search=native={}/lib/darwin", folder.trim());
+        println!("cargo:rustc-link-arg-bins=-lclang_rt.osx");
     }
 }

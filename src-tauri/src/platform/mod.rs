@@ -200,7 +200,7 @@ pub use model_servers::{ModelServer, ModelServers, StartedServer, SERVER_NOT_INS
 #[allow(unused_imports)]
 pub use speakers::{Diarizing, Match, SpeakerEngine, SpeakerModels, Speakers, Turn};
 #[allow(unused_imports)]
-pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, SpeechFiles, Transcriber, TRANSCRIPTION_MODEL, Tuning, Voice};
+pub use transcriber::{Heard, Language, Listening, ModelFiles, Phrase, SpeechFiles, Transcriber, TRANSCRIPTION_MODEL, Voice};
 pub use user_session::UserSession;
 pub use verification::{UserVerification, VERIFY_DENIED, VERIFY_UNAVAILABLE};
 pub use whiteboard_host::{

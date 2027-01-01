@@ -132,6 +132,8 @@ pub struct Vault {
     recordings: Arc<AtomicUsize>,
     /// Open for a recording only: the person did not prove themselves, so it is locked for them.
     shut: AtomicBool,
+    /// A lock came, or was due, while some work held the vault open (`lock_waits`).
+    lock_waits: AtomicBool,
     /// The vault could not open by itself (`open_by_itself`): it waits for the person instead of trying at every read.
     refused: AtomicBool,
     /// A retention or compaction pass runs; a second one waits for the next minute.
@@ -264,7 +266,7 @@ fn stored_key(secrets: &dyn SecretStore, name: SecretName) -> Result<Option<Secr
 impl Vault {
     /// The vault under `dir` (a folder inside the app's config folder, made 0700 at the first unlock).
     pub fn new(dir: PathBuf, secrets: Arc<dyn SecretStore>, verification: Arc<dyn UserVerification>, activity: Arc<dyn SessionActivity>) -> Self {
-        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), shut: AtomicBool::new(false), refused: AtomicBool::new(false), maintaining: AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None), forget: Mutex::new(None), epochs: Mutex::default(), rewrites: Mutex::default() }
+        Self { dir, secrets, verification, activity, durable: true, gate: Mutex::new(()), inner: Mutex::new(None), recordings: Arc::new(AtomicUsize::new(0)), shut: AtomicBool::new(false), lock_waits: AtomicBool::new(false), refused: AtomicBool::new(false), maintaining: AtomicBool::new(false), search: search::Index::default(), reason: Mutex::new(None), forget: Mutex::new(None), epochs: Mutex::default(), rewrites: Mutex::default() }
     }
 
     /// Where the vault says that the transcript of a meeting goes (`forget`).
@@ -409,10 +411,16 @@ impl Vault {
     /// An explicit lock must not discard keys while a writer still needs them.
     pub fn lock_if_idle(&self) -> Result<(), Code> {
         if self.busy() {
+            self.lock_waits.store(true, Ordering::SeqCst);
             return Err(crate::meetings::recorder::BUSY);
         }
         self.lock();
         Ok(())
+    }
+
+    /// Whether the vault would be locked now but for the work that holds it: what has more work in line stops there.
+    pub fn lock_waits(&self) -> bool {
+        self.lock_waits.load(Ordering::SeqCst)
     }
 
     /// Drops every key and every property from memory. The next read asks again.
@@ -421,6 +429,7 @@ impl Vault {
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *inner = None;
         self.shut.store(false, Ordering::SeqCst);
+        self.lock_waits.store(false, Ordering::SeqCst);
         drop(inner);
         self.inner.clear_poison();
         // After the vault lock is let go: a search refresh holds the index and waits for the vault.
@@ -434,12 +443,20 @@ impl Vault {
         if self.shut() && self.recordings.load(Ordering::SeqCst) == 0 {
             return self.lock();
         }
-        if !require_verification || self.recordings.load(Ordering::SeqCst) > 0 {
+        let busy = self.busy();
+        if !busy {
+            self.lock_waits.store(false, Ordering::SeqCst);
+        }
+        if !require_verification {
             return;
         }
         let is_open = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
         if is_open && (self.activity.screen_locked() || (relock == Relock::Idle10 && self.activity.idle_seconds() >= IDLE_SECONDS)) {
-            self.lock();
+            if busy {
+                self.lock_waits.store(true, Ordering::SeqCst);
+            } else {
+                self.lock();
+            }
         }
     }
 

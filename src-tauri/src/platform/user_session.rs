@@ -21,6 +21,11 @@ pub trait UserSession: Send + Sync {
     }
     /// The line a person pastes into a terminal of this system to start `run`.
     fn render_line(&self, run: &Run) -> Result<String, Code>;
+    /// The line that runs the installer script of a program, which its maker publishes for a Unix shell and for PowerShell,
+    /// and then `next`.
+    fn install_line(&self, unix: &str, _windows: &str, next: &Run) -> Result<String, Code> {
+        Ok(format!("curl -fsSL {unix} | bash && {}", self.render_line(next)?))
+    }
     /// The same for a mode of this app's own program. The shell must wait for it as for any program of a terminal.
     fn render_own_line(&self, run: &Run) -> Result<String, Code> {
         self.render_line(run)

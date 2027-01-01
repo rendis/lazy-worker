@@ -302,6 +302,8 @@ impl Request {
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
             | Self::RefreshMeetingPlanUsage
+            | Self::ConnectMeetingClaude
+            | Self::CheckMeetingClaude
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
@@ -656,6 +658,8 @@ impl Request {
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
             | Self::RefreshMeetingPlanUsage
+            | Self::ConnectMeetingClaude
+            | Self::CheckMeetingClaude
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }
@@ -1028,6 +1032,8 @@ impl Request {
             | Self::CancelMeetingPlanSignIn
             | Self::PollMeetingPlanSignIn
             | Self::RefreshMeetingPlanUsage
+            | Self::ConnectMeetingClaude
+            | Self::CheckMeetingClaude
             | Self::SignOutMeetingPlan { .. }
             | Self::UpdateMeetingSummary { .. }
             | Self::RegenerateMeetingSummary { .. }

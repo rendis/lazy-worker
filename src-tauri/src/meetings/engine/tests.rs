@@ -158,12 +158,17 @@ impl Writer for Arc<FakeWriter> {
 
 /// `answer` is what the test engine writes. Both profiles start on it; a test that chooses another engine sets it.
 pub(crate) fn rig(endpoints: plans::Endpoints, answer: impl Fn(&[Part]) -> Result<String, Code> + Send + Sync + 'static) -> Rig {
+    rig_with(endpoints, claude::Claude::new(Arc::new(fake::Jobs::default()), Arc::new(fake::UserSession::default())), answer)
+}
+
+/// The same with a Claude Code of the test.
+pub(crate) fn rig_with(endpoints: plans::Endpoints, claude: Arc<claude::Claude>, answer: impl Fn(&[Part]) -> Result<String, Code> + Send + Sync + 'static) -> Rig {
     let folder = crate::test_support::fresh_path("lw-engines");
     std::fs::create_dir_all(&folder).unwrap();
     let secrets = fake::system().secrets;
     let writer = Arc::new(FakeWriter { answer: Box::new(answer), asked: Mutex::default() });
     let plans = plans::Plans::with(secrets.clone(), endpoints);
-    let engines = Engines::new(secrets.clone(), plans, Arc::new(crate::platform::fake::ModelServers::default()));
+    let engines = Engines::with(secrets.clone(), plans, Arc::new(crate::platform::fake::ModelServers::default()), claude);
     engines.set_test(Arc::new(writer.clone()));
     let mut chosen = Settings::default();
     chosen.summary.engine = Choice::Test;

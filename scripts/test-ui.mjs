@@ -937,6 +937,42 @@ async function run() {
         await p.waitForFunction(() => document.querySelector(".meetings-prep")?.textContent?.includes("You can record now"), null, { timeout: 5000 }).catch(() => {});
         assert((await p.locator(".meetings-prep").textContent())?.includes("You can record now"), "the strip says You can record now");
       });
+      // Claude Code writes the summaries: one press installs and signs in, one window holds the steps and the models.
+      await open("", async p => {
+        const claude = name => p.locator(`[data-claude="${name}"]`);
+        await p.locator(".meetings-prep-summaries .access-action").click();
+        await p.locator('[data-option="claude"]').click();
+        await p.locator('.claude-steps li[data-state="now"] .lucide-loader-circle').waitFor({ state: "visible", timeout: 5000 });
+        await claude("sonnet").waitFor({ state: "visible", timeout: 15000 });
+        assert(await claude("sonnet").getAttribute("aria-checked") === "true", "the suggested model comes chosen");
+        await checkNoHorizontalOverflow(p, "Claude Code window");
+        await claude("opus").click();
+        await p.keyboard.press("Escape");
+        await p.locator('[data-option="claude"][aria-checked="true"]').waitFor({ state: "visible", timeout: 5000 });
+        await p.locator('[data-option="claude"]').click();
+        assert(await claude("opus").getAttribute("aria-checked") === "true", "the model stays chosen");
+        await claude("done").click();
+        await p.locator("#meetings-pick-window, .meetings-pick-window").first().waitFor({ state: "hidden", timeout: 5000 });
+        assert((await p.locator(".meetings-meter").textContent())?.includes("Opus"), "the library says who writes");
+      });
+      // Its session ended: the strip says so, and its one button leads to the sign-in.
+      await open("?claude=expired", async p => {
+        await p.locator(".meetings-prep-summaries").getByText("Claude is signed out").waitFor({ state: "visible", timeout: 5000 });
+        await p.locator(".meetings-prep-summaries .access-action").click();
+        await p.locator('[data-claude="done"]').waitFor({ state: "visible", timeout: 15000 });
+        await p.locator('[data-claude="done"]').click();
+        await p.locator(".meetings-prep-summaries").waitFor({ state: "hidden", timeout: 5000 });
+      });
+      // Its version is too old: the row and the window ask for the update, and the window goes on once it is done.
+      await open("?claude=old", async p => {
+        await p.locator(".meetings-prep-summaries .access-action").click();
+        const option = p.locator('[data-option="claude"]');
+        await option.getByText("Update Claude Code first").waitFor({ state: "visible", timeout: 5000 });
+        await option.click();
+        await p.locator(".claude-steps").getByText("Update Claude Code").waitFor({ state: "visible", timeout: 5000 });
+        await checkNoHorizontalOverflow(p, "Claude Code update");
+        await p.locator('[data-claude="sonnet"]').waitFor({ state: "visible", timeout: 15000 });
+      });
       // The AI models page saves each choice as it is made, and Undo takes back one at a time.
       await open("?meetings=copilot&server-samples", async p => {
         const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem("lazy-worker-preview-preferences") ?? "{}").meetings.summary);

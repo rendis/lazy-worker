@@ -33,8 +33,6 @@ pub const MAX_WORDS: usize = 1024;
 pub const MAX_VOICES: usize = 16;
 /// The most face scores one answer may hold.
 pub const MAX_FACES: usize = 256;
-/// Maximum bytes of glossary entries sent to TinyASR.
-pub const MAX_PROMPT: usize = 400;
 /// The size of a speaker embedding. The helper checks the model against it.
 pub const MAX_EMBEDDING: usize = 1024;
 
@@ -45,12 +43,14 @@ pub const PIXELS: u8 = 3;
 /// The most pixels a picture of a request may hold. Three bytes each, so it fits one frame.
 pub const MAX_IMAGE_PIXELS: usize = 1_300_000;
 
-/// TinyASR pack, segmentation, speaker embedding, voice activity, TinyASR VAD and TinyLID.
+/// Cohere Transcribe, segmentation, speaker embedding, voice activity and the language detector.
 pub const FIRST_MODEL_FD: i32 = 3;
-pub const MODEL_FILES: usize = 6;
-pub const TINY_MODE: &str = "tinyasr";
-/// The final pass appends Conv-TasNet after the six speech and voice models.
-pub const SEPARATOR_MODE: &str = "tinyasr-with-separator";
+pub const MODEL_FILES: usize = 5;
+pub const SPEECH_MODE: &str = "speech";
+/// The final pass appends Conv-TasNet after the speech and voice models.
+pub const SEPARATOR_MODE: &str = "speech-with-separator";
+/// The languages that Cohere Transcribe 2.0 writes.
+pub const LANGUAGES: [&str; 14] = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"];
 
 /// The languages that a meeting may be in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,11 +66,11 @@ pub enum Language {
 }
 
 impl Language {
-    /// Every requested language must exist in the TinyASR pack, including both sides of a pair.
-    pub fn tiny_supported(self) -> bool {
+    /// The speech model writes every requested language, including both sides of a pair.
+    pub fn supported(self) -> bool {
         match self {
             Self::Auto | Self::Es | Self::En => true,
-            Self::Pair(a, b) => [a, b].iter().all(|code| matches!(code, b"es" | b"en" | b"it" | b"pt")),
+            Self::Pair(a, b) => [a, b].iter().all(|code| std::str::from_utf8(code).is_ok_and(|code| LANGUAGES.contains(&code))),
         }
     }
 
@@ -96,10 +96,11 @@ impl Language {
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Request {
     /// Writes down one chunk of 16 kHz mono audio (the samples follow the JSON). With `voices`, the helper also
-    /// separates the speakers of the chunk.
-    Transcribe { language: Language, voices: bool, #[serde(default)] prompt: String, #[serde(default)] tuning: Tuning },
-    /// A greedy reading of the open chunk. It never changes the language of the meeting.
-    Provisional { language: Language, #[serde(default)] prompt: String },
+    /// separates the speakers of the chunk. `source` is who the audio comes from (a channel, or a track of one voice): each
+    /// keeps a language of its own, so a person never takes the language of the one who spoke before.
+    Transcribe { language: Language, source: u32, voices: bool },
+    /// A quick reading of the open chunk. It never changes the language of its source.
+    Provisional { language: Language, source: u32 },
     /// Measures the voice of the person from audio of their microphone alone (the audio follows the JSON): the answer is
     /// `Heard` with no phrases and one voice, whose embedding is the average over its speech and whose `speech_ms` is how
     /// much speech it holds. The app asks for a retry when that is too little.
@@ -110,18 +111,6 @@ pub enum Request {
     Embedding,
     /// The helper ends.
     Quit,
-}
-
-/// TinyASR beam width for completed chunks. Zero or one selects greedy decoding.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tuning {
-    pub beam: u8,
-}
-
-impl Tuning {
-    /// TinyASR's default full-context beam.
-    pub const FINAL: Self = Self { beam: 4 };
 }
 
 /// One thing that was said, with times counted from the start of the chunk.
@@ -147,6 +136,17 @@ pub struct Word {
     pub text: String,
     pub start_ms: u64,
     pub end_ms: u64,
+}
+
+/// A letter or a mark of a script with no spaces between its words: kana, Han, and the marks and wide forms used with them.
+pub fn unspaced(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+}
+
+/// Two texts that follow each other as one: with a space between them, except in a script that has none.
+pub fn sew(first: &str, next: &str) -> String {
+    let together = first.chars().next_back().zip(next.chars().next()).is_some_and(|(a, b)| unspaced(a) && unspaced(b));
+    format!("{first}{}{next}", if together { "" } else { " " })
 }
 
 impl Phrase {
@@ -329,13 +329,6 @@ fn read_samples(audio: &[u8]) -> Vec<f32> {
 pub fn decode_request(payload: &[u8]) -> io::Result<(Request, Vec<f32>)> {
     let (request, samples) = split_request(payload)?;
     check_pair_request(&request, &samples)?;
-    let prompt = match &request {
-        Request::Transcribe { prompt, .. } | Request::Provisional { prompt, .. } => prompt.len(),
-        _ => 0,
-    };
-    if prompt > MAX_PROMPT {
-        return Err(bad("prompt"));
-    }
     Ok((request, samples))
 }
 
@@ -437,12 +430,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tiny_requires_the_entire_language_set() {
-        assert!(Language::Auto.tiny_supported());
-        for code in [*b"es", *b"en", *b"it", *b"pt"] {
-            assert!(Language::Pair(code, *b"it").tiny_supported());
-            assert!(!Language::Pair(code, *b"fr").tiny_supported());
-            assert!(!Language::Pair([0xff; 2], code).tiny_supported());
+    fn both_languages_of_a_pair_must_be_ones_the_model_writes() {
+        assert!(Language::Auto.supported());
+        for code in LANGUAGES {
+            let code: language::Code = code.as_bytes().try_into().unwrap();
+            assert!(Language::Pair(code, *b"es").supported());
+            assert!(!Language::Pair(code, *b"ca").supported());
+            assert!(!Language::Pair([0xff; 2], code).supported());
         }
     }
 
@@ -483,14 +477,14 @@ mod tests {
 
     #[test]
     fn a_request_round_trips_with_its_audio() {
-        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), voices: true, prompt: "Laura, Zoom".into(), tuning: Tuning { beam: 5 } };
+        let request = Request::Transcribe { language: Language::Pair(*b"pt", *b"fr"), source: 7, voices: true };
         let bytes = encode_request(&request, &[0.0, 0.5, -1.0]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.0, 0.5, -1.0]));
     }
 
     #[test]
     fn a_provisional_request_round_trips_with_its_audio() {
-        let request = Request::Provisional { language: Language::Es, prompt: String::new() };
+        let request = Request::Provisional { language: Language::Es, source: 1 };
         let bytes = encode_request(&request, &[0.25, -0.5]).unwrap();
         assert_eq!(decode_request(&bytes).unwrap(), (request, vec![0.25, -0.5]));
     }
@@ -518,8 +512,6 @@ mod tests {
         bytes.push(0);
         assert!(decode_request(&bytes).is_err(), "audio is whole samples");
         assert!(encode_request(&Request::Quit, &vec![0.0; MAX_SAMPLES + 1]).is_err());
-        let long = Request::Provisional { language: Language::Es, prompt: "a".repeat(MAX_PROMPT + 1) };
-        assert!(decode_request(&encode_request(&long, &[]).unwrap()).is_err(), "a prompt is bounded");
         assert_eq!(decode_request(&encode_request(&Request::Enroll, &[0.5]).unwrap()).unwrap(), (Request::Enroll, vec![0.5]));
     }
 

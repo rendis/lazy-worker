@@ -1,6 +1,6 @@
-//! The sandboxed Meetings helper runs TinyASR, TinyLID and the voice models on the device.
-//! The app hands it verified descriptors for the speech pack, voice segmentation, voice
-//! embedding, voice activity, TinyASR VAD and TinyLID. The final pass can add Conv-TasNet.
+//! The sandboxed Meetings helper runs Cohere Transcribe, the language detector and the voice models on the device.
+//! The app hands it verified descriptors for the speech model, voice segmentation, voice
+//! embedding, voice activity and the language detector. The final pass can add Conv-TasNet.
 //!
 //! - Only speech reaches the transcriber: the Silero VAD marks where a chunk is speech, and the rest of the
 //!   chunk is silenced before anything reads it. A chunk with no speech is answered with no phrases at all.
@@ -16,12 +16,12 @@ extern crate tinyasr;
 mod faces;
 mod onnx;
 mod separator;
-mod tiny;
+mod speech;
 mod words;
 
 use meetings_wire::{
-    decode_pixels, decode_request, read_frame, speaking, write_answer, Answer, Heard, Language, Request, Tuning, Voice,
-    FIRST_MODEL_FD, MODEL_FILES, PIXELS, REQUEST, SAMPLE_RATE, SEPARATOR_MODE, TINY_MODE,
+    decode_pixels, decode_request, read_frame, speaking, write_answer, Answer, Heard, Language, Request, Voice,
+    FIRST_MODEL_FD, MODEL_FILES, PIXELS, REQUEST, SAMPLE_RATE, SEPARATOR_MODE, SPEECH_MODE,
 };
 use sherpa_onnx::{
     FastClusteringConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, OfflineSpeakerDiarizationSegment,
@@ -56,10 +56,10 @@ const VAD_BUFFER_SECONDS: f32 = 35.0;
 const VAD_PAD_BEFORE: usize = SAMPLE_RATE as usize / 2;
 const VAD_PAD_AFTER: usize = SAMPLE_RATE as usize * 3 / 10;
 
-/// sherpa-onnx reads its models by name, and reads the embedding model twice (once to learn its kind). A descriptor
-/// opened as `/dev/fd/N` shares its offset, so the second read would start at the end. The voice models are small,
-/// public files: each is copied from its descriptor into the private temporary folder of the sandbox, read by name,
-/// and removed as soon as the libraries have loaded it.
+/// transcribe.cpp and sherpa-onnx read their models by name, and more than once. A descriptor opened as `/dev/fd/N` shares
+/// its offset, so the second read would start where the first ended. Each model gets a name in the private temporary folder
+/// of the sandbox and loses it as soon as the libraries have loaded it. The name is a clone of the file, which takes no time
+/// and no space; a disk that cannot clone copies it.
 #[cfg(target_os = "macos")]
 struct Staged(std::path::PathBuf);
 
@@ -75,6 +75,11 @@ impl Staged {
         }
         let folder = std::str::from_utf8(&folder[..length - 1]).map_err(io::Error::other)?;
         let path = std::path::Path::new(folder).join(format!("model-{}-{index}", std::process::id()));
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(io::Error::other)?;
+        // SAFETY: the descriptor belongs to this process, and the name is a C string that outlives the call.
+        if unsafe { libc::fclonefileat(FIRST_MODEL_FD + index, libc::AT_FDCWD, name.as_ptr(), 0) } == 0 {
+            return Ok(Self(path));
+        }
         let mut copy = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
         let staged = Self(path);
         // SAFETY: the descriptor belongs to this process and outlives the borrow; `ManuallyDrop` leaves it open.
@@ -121,7 +126,7 @@ impl Staged {
 }
 
 struct Engine {
-    speech: Box<tiny::Model>,
+    speech: Box<speech::Model>,
     diarizer: OfflineSpeakerDiarization,
     embedder: SpeakerEmbeddingExtractor,
     activity: VoiceActivityDetector,
@@ -142,14 +147,14 @@ fn load(mode: Option<&str>) -> Result<Engine, &'static str> {
         "meetingsModelLoadFailed"
     }
     let separator = match mode {
-        Some(TINY_MODE) => None,
+        Some(SPEECH_MODE) => None,
         Some(SEPARATOR_MODE) => {
             let threads = (thread::available_parallelism().map_or(2, usize::from) / 2).clamp(1, 4);
             Some(onnx_model(MODEL_FILES as i32, threads as i32).map_err(failed)?)
         }
         _ => return Err("meetingsModelLoadFailed"),
     };
-    let speech = tiny::Model::load().ok_or("meetingsModelLoadFailed")?;
+    let speech = speech::Model::load().ok_or("meetingsModelLoadFailed")?;
     let segmentation = Staged::new(1).map_err(failed)?;
     let embedding_file = Staged::new(2).map_err(failed)?;
     let activity_file = Staged::new(3).map_err(failed)?;
@@ -283,13 +288,13 @@ fn enroll(engine: &Engine, samples: &[f32]) -> Option<Voice> {
     (length > 1e-6).then(|| Voice { id: 0, speech_ms: speech.len() as u64 * 1000 / u64::from(SAMPLE_RATE), embedding: sum.iter().map(|x| x / length).collect() })
 }
 
-fn handle(engine: &mut Engine, language: Language, voices: bool, samples: Vec<f32>, prompt: &str, tuning: Option<Tuning>) -> Result<Heard, &'static str> {
-    if !language.tiny_supported() { return Err("meetingsTranscribeFailed") }
+fn handle(engine: &mut Engine, language: Language, source: u32, voices: bool, samples: Vec<f32>, provisional: bool) -> Result<Heard, &'static str> {
+    if !language.supported() { return Err("meetingsTranscribeFailed") }
     let Some((samples, offset)) = speech_only(&engine.activity, &samples) else { return Ok(Heard::default()) };
     let Engine { speech, diarizer, embedder, .. } = engine;
     let (transcript, separated) = thread::scope(|scope| {
         let voices_job = voices.then(|| scope.spawn(|| separate(&EngineRef { diarizer, embedder }, &samples)));
-        let transcript = speech.recognize(language, &samples, prompt, tuning);
+        let transcript = speech.recognize(language, source, &samples, provisional);
         (transcript, voices_job.and_then(|job| job.join().ok()))
     });
     let (turns, voices) = separated.unwrap_or_default();
@@ -393,11 +398,11 @@ fn main() {
         };
         let reply = match request {
             Request::Quit => break,
-            Request::Transcribe { language, voices, prompt, tuning } => match handle(&mut engine, language, voices, samples, &prompt, Some(tuning)) {
+            Request::Transcribe { language, source, voices } => match handle(&mut engine, language, source, voices, samples, false) {
                 Ok(heard) => Answer::Heard(heard),
                 Err(code) => Answer::Failed { code: code.into() },
             },
-            Request::Provisional { language, prompt } => match handle(&mut engine, language, false, samples, &prompt, None) {
+            Request::Provisional { language, source } => match handle(&mut engine, language, source, false, samples, true) {
                 Ok(heard) => Answer::Heard(heard),
                 Err(code) => Answer::Failed { code: code.into() },
             },

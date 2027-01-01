@@ -127,8 +127,8 @@ fn transcribe(
         let due = ledger.release(chunk.start_ms);
         transcription.keep(&id, &mut ledger, due, &events, &warn);
         let heard = session
-            .hear(&chunk.samples, platform::Language::En, true, "")
-            .unwrap_or_else(|code| panic!("TinyASR at {} ms: {code}", chunk.start_ms));
+            .hear(&chunk.samples, platform::Language::En, 1, true)
+            .unwrap_or_else(|code| panic!("The model at {} ms: {code}", chunk.start_ms));
         let segments = ledger.segments(Speaker::Others, chunk, heard);
         transcription.keep(&id, &mut ledger, segments, &events, &warn);
     }

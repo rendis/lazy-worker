@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MeetingsSettings } from "../bridge/desktop";
-import { repeatWhile, workingRoles } from "./meeting-roles.ts";
+import type { MeetingsSettings, MeetingsState } from "../bridge/desktop";
+import { repeatWhile, roleProblem, workingRoles } from "./meeting-roles.ts";
 
 const model = { engine: { kind: "plan", plan: "chatgpt", model: null }, effort: null };
 const none = { engine: { kind: "unset" }, effort: null };
@@ -40,4 +40,14 @@ test("a look repeats only while it is wanted, and at once after a long pause", c
   update();
   context.mock.timers.tick(120_000);
   assert.equal(looks, 2);
+});
+
+test("Claude Code asks for a sign-in only once it answered that it has none", () => {
+  const written = settings({ summary: { engine: { kind: "plan", plan: "claude" }, effort: null } });
+  const problem = (claude: object) => roleProblem("summary", written, { plans: { claude } } as unknown as MeetingsState, []);
+  assert.equal(problem({ known: false, installed: false, signedIn: false }), undefined);
+  assert.equal(problem({ known: true, installed: false, signedIn: false }), "problemClaudeMissing");
+  assert.equal(problem({ known: true, installed: true, signedIn: false }), "problemClaude");
+  assert.equal(problem({ known: true, installed: true, outdated: true, signedIn: false }), "problemClaudeOld");
+  assert.equal(problem({ known: true, installed: true, signedIn: true }), undefined);
 });

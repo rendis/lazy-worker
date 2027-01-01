@@ -912,11 +912,16 @@ fn clean(text: &str, max: usize) -> Option<String> {
     (!one.is_empty()).then_some(one)
 }
 
+/// The id of a line as a model writes it: a number, or a text such as "4" or "[4]".
+pub(crate) fn line_id(cite: &Value) -> Option<u64> {
+    cite.as_u64().or_else(|| cite.as_str().and_then(|text| text.trim().trim_start_matches('[').trim_end_matches(']').parse().ok()))
+}
+
 /// The ids that an entry cites and that name a line of the meeting. Others are counted in `dropped`.
 fn cited(entry: &Value, known: &HashSet<u64>, dropped: &mut u32) -> Vec<u64> {
     let mut sources: Vec<u64> = Vec::new();
     for cite in entry.get("sources").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let id = cite.as_u64().or_else(|| cite.as_str().and_then(|text| text.trim().trim_start_matches('[').trim_end_matches(']').parse().ok()));
+        let id = line_id(&cite);
         match id {
             Some(id) if known.contains(&id) => {
                 if !sources.contains(&id) && sources.len() < MAX_SOURCES {

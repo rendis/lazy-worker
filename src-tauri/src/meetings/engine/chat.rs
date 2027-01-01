@@ -423,6 +423,8 @@ impl Chat {
                         }
                     }
                     // Headers that LiteLLM sends with its default client (`get_copilot_default_headers`, read 2026-12-15).
+                    // `Engines::remote` gives this plan to `claude`.
+                    Plan::Claude => return Err(FAILED),
                     Plan::Copilot => request
                         .header("copilot-integration-id", COPILOT_INTEGRATION)
                         .header("editor-version", "vscode/1.95.0")

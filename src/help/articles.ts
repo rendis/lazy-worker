@@ -263,7 +263,7 @@ export const articles: readonly HelpArticle[] = [
       { title: "helpSummaryStep3", text: "helpSummaryStep3Text", shot: { alt: "helpSummaryStep3Alt", scene: {"open":[{"click":".sidebar [data-view=\"meetings\"]"}],"target":"[data-lib-tasks]"} } },
     ],
     tip: "helpSummaryTip",
-    trouble: ["helpSummaryTrouble1"],
+    trouble: ["helpSummaryTrouble1", "helpSummaryTrouble2"],
     related: ["reprocess","speakers"],
     go: {"label":"meetings","place":{"view":"meetings"}},
   },

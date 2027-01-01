@@ -233,7 +233,7 @@ fn prompt_text(offer: &Offer, spanish: bool) -> (String, String) {
 
 /// A reason that the engine did not write a summary: the service, the plan, the local model.
 fn is_summary_code(code: &str) -> bool {
-    ["meetingsEngine", "meetingsSummary", "meetingsPlan", "meetingsLocal"].iter().any(|prefix| code.starts_with(prefix))
+    ["meetingsEngine", "meetingsSummary", "meetingsPlan", "meetingsLocal", "meetingsClaude"].iter().any(|prefix| code.starts_with(prefix))
 }
 
 /// The words of a banner about a recording that cannot hear. A code with no words gets the general ones.
@@ -267,6 +267,8 @@ fn warning_text(code: &str, spanish: bool) -> (&'static str, &'static str) {
         ("meetingsScreenNotChosen", false) => ("No window of the call is chosen", "The meeting is recorded, but without pictures or names. You can choose the window in Meetings."),
         ("meetingScreenFailed", true) => ("No se puede leer la ventana de la reunión", "La reunión se graba, pero sin imágenes ni nombres."),
         ("meetingScreenFailed", false) => ("The meeting window cannot be read", "The meeting is recorded, but without pictures or names."),
+        ("meetingsClaudeLimit", true) => ("El resumen espera", "Tu plan de Claude llegó a su límite. Se escribe solo cuando vuelva a tener espacio."),
+        ("meetingsClaudeLimit", false) => ("The summary waits", "Your Claude plan reached its limit. It is written by itself once the plan has room again."),
         (code, true) if is_summary_code(code) => ("No se pudo escribir el resumen", "Revisa el motor de IA en Ajustes de Reuniones."),
         (code, false) if is_summary_code(code) => ("The summary could not be written", "Check the AI engine in the Meetings settings."),
         (_, true) => ("No se pudo grabar la reunión", "Abre Reuniones para ver qué pasó."),

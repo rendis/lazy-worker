@@ -91,6 +91,7 @@ export const features: readonly Feature[] = [
   { topic: "meetings", name: "platformSlidesRow", macos: "yes", windows: "todo", linux: "part", needs: "meetings", note: "platformSlidesNote", follows: "callWindow" },
   { topic: "meetings", name: "platformFloatingRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },
   { topic: "meetings", name: "platformSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
+  { topic: "meetings", name: "platformClaudeRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
   { topic: "meetings", name: "platformLocalSummaryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "speech" },
   { topic: "meetings", name: "platformLibraryRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },
   { topic: "meetings", name: "platformUnlockRow", macos: "yes", windows: "todo", linux: "yes", needs: "meetings", follows: "recording" },

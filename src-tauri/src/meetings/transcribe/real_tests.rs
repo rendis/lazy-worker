@@ -1,5 +1,5 @@
 //! The real helper on public synthetic clips from `poc/meetings/p1-models/audio`. Missing clips or voice models
-//! skip the fixture. Missing TinyASR files use the app's pinned download in the lab cache.
+//! skip the fixture. Missing speech files use the app's pinned download in the lab cache.
 //! Run with `npm run test:models -- --nocapture` to read the numbers.
 
 use super::{
@@ -70,7 +70,7 @@ pub(super) fn link_lab(folder: &Path, base: &Path, models: &[&Item]) {
     }
 }
 
-/// Reuse the installed voice models and the app's verified TinyASR download for custom audio too.
+/// Reuse the installed voice models and the app's verified speech download for custom audio too.
 pub(crate) fn cached(folder: &Path) -> Option<Arc<ModelStore>> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let cache = home.join(".cache/lazy-worker-poc");
@@ -99,7 +99,7 @@ pub(crate) fn cached(folder: &Path) -> Option<Arc<ModelStore>> {
         }
     }
     if !missing.is_empty() {
-        link_lab(folder, &cache.join("voice-tests/tinyasr"), &missing);
+        link_lab(folder, &cache.join("voice-tests/speech"), &missing);
     }
     Some(ModelStore::new(folder.to_owned()))
 }
@@ -219,7 +219,7 @@ fn the_real_helper_writes_down_a_mixed_clip_and_tells_two_voices_apart() {
     store.open().expect("the cached models pass the pinned hashes");
     eprintln!("hash check of the model files: {:.1} s", started.elapsed().as_secs_f64());
 
-    // 1. The microphone: Spanish then English in one clip, with TinyASR choosing for each chunk.
+    // 1. The microphone: Spanish then English in one clip, with the model choosing for each chunk.
     let (mix, mix_text) = clip("smoke-mix");
     let played = record(&store, SpokenLanguage::Auto, &[silence(1.0), mix.clone(), silence(2.0)].concat(), &[]);
     let error = wer(&mix_text, &text(&played.segments));
@@ -284,9 +284,9 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
     let (english, _) = clip("smoke-en");
     let speech = &english[..8 * SAMPLE_RATE as usize];
 
-    // 1. Noise alone, a chunk as long as the chunker makes it. A gate on energy sends this to TinyASR.
+    // 1. Noise alone, a chunk as long as the chunker makes it. A gate on energy sends this to the model.
     let started = Instant::now();
-    let heard = session.hear(&noise(25.0, 0.08), language, true, "").unwrap();
+    let heard = session.hear(&noise(25.0, 0.08), language, 1, true).unwrap();
     eprintln!(
         "NOISE 25 s (amplitude 0.08): {} phrases {:?}, {} voices, {:.2} s",
         heard.phrases.len(),
@@ -300,7 +300,7 @@ fn the_real_helper_hears_no_words_in_noise_and_keeps_the_times_of_speech() {
     let lead = 3.0;
     let chunk = [silence(lead), speech.to_vec(), noise(6.0, 0.08)].concat();
     for round in 1..=2 {
-        let heard = session.hear(&chunk, language, true, "").unwrap();
+        let heard = session.hear(&chunk, language, 1, true).unwrap();
         let spoken: Vec<_> = heard.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.chars().take(30).collect::<String>())).collect();
         eprintln!("SPEECH after 3 s of silence, then 6 s of noise, round {round}: {spoken:?}");
         assert!(!heard.phrases.is_empty());
@@ -325,14 +325,14 @@ fn the_real_helper_shows_provisional_text_within_a_few_seconds_and_stays_inside_
     // 1. One quick reading for windows of 2, 4, 8 seconds, twice each (the first one warms the graph up).
     let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).expect("the helper starts");
     let language = crate::platform::Language::Auto;
-    session.hear(&english[..3 * SAMPLE_RATE as usize], language, false, "").unwrap();
+    session.hear(&english[..3 * SAMPLE_RATE as usize], language, 1, false).unwrap();
     for seconds in [2usize, 4, 8] {
         let window = &english[..(seconds * SAMPLE_RATE as usize).min(english.len())];
         let mut best = f64::MAX;
         let mut text = String::new();
         for _ in 0..2 {
             let started = Instant::now();
-            text = session.hear_now(window, language, "").unwrap();
+            text = session.hear_now(window, language, 1).unwrap();
             best = best.min(started.elapsed().as_secs_f64());
         }
         eprintln!("QUICK READING of {seconds} s: {best:.2} s (RTF {:.2}) -> {text}", best / seconds as f64);
@@ -446,7 +446,7 @@ pub(crate) fn record_video(script: Vec<crate::platform::meeting_screen::Message>
     assert_eq!(call.pictures.len(), 1);
     assert!(call.item.favorite && call.item.started_at > 0);
     assert!(!call.segments.is_empty());
-    eprintln!("video call: TinyASR, {minutes} min, {} segments in {:?}", call.segments.len(), started.elapsed());
+    eprintln!("video call: {minutes} min, {} segments in {:?}", call.segments.len(), started.elapsed());
     // Bound edit distance to one minute, even for the long replay.
     for minute in 0..minutes as u64 {
         for (local, reference) in [(true, &es_text), (false, &en_text)] {

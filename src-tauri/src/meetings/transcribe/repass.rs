@@ -1,5 +1,5 @@
-//! The end-of-meeting pass reads each channel with TinyASR. The microphone and the fallback
-//! mix use `chunker::Merger`. Separated tracks retain the source clock and the same glossary.
+//! The end-of-meeting pass reads each channel with the speech model. The microphone and the fallback
+//! mix use `chunker::Merger`. Separated tracks retain the source clock.
 //!
 //! This file holds what is pure: how the lines that the pass heard take the place of the live lines (`realign`).
 //!
@@ -8,18 +8,20 @@
 //!   a phrase that two people say is cut at the word where the speaker changes (WhisperX, `assign_word_speakers`), and a line
 //!   whose live line the person moved to another voice keeps that voice. A confirmed name does not hold a line: it belongs to
 //!   the voice, and the voice to the speaker who said what the person had read when they confirmed it (`apply`). The
-//!   microphone keeps the voice of its live line ("you", or someone else in the room). A line with no live line under it
-//!   takes the nearest one of its channel.
+//!   microphone keeps the voice of its live line ("you", or someone else in the room). The pass also hears who speaks low or
+//!   far from the microphone, which the live text left out: such a line is the person's only when it sounds like them or no
+//!   one else can be at the microphone (`Heard::mine`), and else it has no speaker. A line of the meeting with no live line
+//!   under it takes the nearest one of its channel.
 //! - The live rules stay: a microphone line that repeats what the meeting said at that moment is its echo and goes, and a
 //!   phrase of fewer than `SHORT_WORDS` words joins the next one of its speaker.
 //! - Ids: a new line takes the id of the live line of its channel that it overlaps most, if no other took it, so most
 //!   citations (the summary, the tasks, the marked lines) stay as they are; a new line under no free id gets a new one after
 //!   the last. Each live id that goes points to the new line of its channel that overlaps it most, or to the nearest line
 //!   (`Transcript::moved`), and the vault re-points what cites it.
-//! - Safety (our rule, no source): a pass that heard nothing, or less than half the words of the live text, is taken for a
-//!   failure and the live text stays.
+//! - Safety (our rule, no source): a pass that heard nothing, or that lost more than a fifth of the words of a channel (`lost`), is
+//!   taken for a failure and the live text stays.
 
-use super::{words, ECHO_MIN_WORDS, ECHO_SHARE, ECHO_SLACK_MS, JOIN_GAP_MS, SHORT_WORDS, YOU};
+use super::{sew, words, ECHO_MIN_WORDS, ECHO_SHARE, ECHO_SLACK_MS, JOIN_GAP_MS, SHORT_WORDS, YOU};
 use crate::meetings::vault::{Segment, Transcript};
 use std::collections::{BTreeMap, HashSet};
 
@@ -47,7 +49,12 @@ pub struct Heard {
     pub text: String,
     /// The voice of the meeting that the final diarization gives its time, when there is one.
     pub diarized: Option<String>,
+    /// For the microphone: whether the person says it, by its sound or because only they can be there. None when unknown.
+    pub mine: Option<bool>,
 }
+
+/// A line of the microphone this close to a live one goes on with what its speaker said: two readings never cut alike.
+const NEAR_MS: u64 = 500;
 
 fn overlap(a: (u64, u64), b: (u64, u64)) -> u64 {
     a.1.min(b.1).saturating_sub(a.0.max(b.0))
@@ -66,6 +73,22 @@ fn under(live: &[Live], channel: usize, span: (u64, u64)) -> Option<&Live> {
         .or_else(|| mine().min_by_key(|line| (distance(span, (line.start_ms, line.end_ms)), line.id)))
 }
 
+/// Who says a line of the microphone, given the live line nearest to it.
+fn at_microphone(line: &Heard, parent: Option<&Live>) -> Option<String> {
+    let span = (line.start_ms, line.end_ms);
+    let shared = parent.map_or(0, |parent| overlap(span, (parent.start_ms, parent.end_ms)));
+    let live = parent.and_then(|parent| parent.speaker.clone());
+    if shared > 0 && (parent.is_some_and(|parent| parent.settled) || shared * 2 >= line.end_ms - line.start_ms) {
+        return live;
+    }
+    match line.mine {
+        Some(true) => Some(YOU.to_owned()),
+        // The live line under it may be someone else in the room too, but not the person.
+        Some(false) => live.filter(|speaker| shared > 0 && speaker != YOU),
+        None => live.filter(|_| parent.is_some_and(|parent| distance(span, (parent.start_ms, parent.end_ms)) <= NEAR_MS)),
+    }
+}
+
 /// A line of the pass with its speaker, before its id.
 struct Line {
     channel: usize,
@@ -73,13 +96,23 @@ struct Line {
     end_ms: u64,
     speaker: Option<String>,
     text: String,
+    /// The microphone heard it, the live text did not, and nothing says that it is the person: it may be the speakers.
+    faint: bool,
+}
+
+/// Whether a second reading lost speech that the live text has: nothing was heard, less than half of it, or over a fifth of it
+/// when that is more than a few words. Two readings of the same audio never agree on every word, so some fewer are fine.
+pub fn lost(heard: usize, live: usize) -> bool {
+    let missing = live.saturating_sub(heard);
+    heard == 0 || missing * 2 > live || (missing > 10 && missing * 5 > live)
 }
 
 /// The new transcript from what the pass heard (see the module). None keeps the live text.
 pub fn realign(live: &[Live], heard: Vec<Heard>, separated: bool) -> Option<Transcript> {
-    let heard_words: usize = heard.iter().map(|line| words(&line.text).len()).sum();
-    let live_words: usize = live.iter().map(|line| line.words).sum();
-    if heard_words == 0 || heard_words * 2 < live_words {
+    let heard_words = |channel: usize| heard.iter().filter(|line| line.channel == channel).map(|line| words(&line.text).len()).sum::<usize>();
+    let live_words = |channel: usize| live.iter().filter(|line| line.channel == channel).map(|line| line.words).sum::<usize>();
+    // A channel with a few words may lose them all (a cough that the live text took for a word), but not both channels.
+    if lost(heard_words(0) + heard_words(1), live_words(0) + live_words(1)) || (0..2).any(|channel| live_words(channel) > 10 && lost(heard_words(channel), live_words(channel))) {
         return None;
     }
     let mut heard = heard;
@@ -104,21 +137,22 @@ pub fn realign(live: &[Live], heard: Vec<Heard>, separated: bool) -> Option<Tran
             let span = (line.start_ms, line.end_ms);
             let parent = under(live, line.channel, span);
             let speaker = match (line.channel, parent) {
-                (0, Some(parent)) => parent.speaker.clone(),
-                (0, None) => Some(YOU.to_owned()),
+                (0, parent) => at_microphone(&line, parent),
                 (_, Some(parent)) if parent.settled && (!separated || overlap(span, (parent.start_ms, parent.end_ms)) > 0) => parent.speaker.clone(),
                 (_, _) if separated => line.diarized,
                 (_, parent) => line.diarized.or_else(|| parent.and_then(|parent| parent.speaker.clone())),
             };
-            Line { channel: line.channel, start_ms: line.start_ms, end_ms: line.end_ms, speaker, text: line.text.trim().to_owned() }
+            let faint = line.channel == 0 && line.mine != Some(true) && parent.is_none_or(|parent| overlap(span, (parent.start_ms, parent.end_ms)) == 0);
+            Line { channel: line.channel, start_ms: line.start_ms, end_ms: line.end_ms, speaker, text: line.text.trim().to_owned(), faint }
         })
         .collect();
-    // The echo of the meeting in the microphone goes, as it does live (`Ledger::is_echo`).
+    // The echo of the meeting in the microphone goes, as it does live (`Ledger::is_echo`). A reply of a word or two that the
+    // live text did not hear is echo too when the meeting said it at that moment.
     let said: Vec<(u64, u64, HashSet<String>)> = lines.iter().filter(|line| line.channel == 1).map(|line| (line.start_ms, line.end_ms, words(&line.text).into_iter().collect())).collect();
     lines.retain(|line| {
         let spoken = words(&line.text);
         line.channel == 1
-            || spoken.len() < ECHO_MIN_WORDS
+            || (spoken.len() < ECHO_MIN_WORDS && !line.faint)
             || !said.iter().filter(|(start, end, _)| *start <= line.end_ms + ECHO_SLACK_MS && line.start_ms <= end + ECHO_SLACK_MS).any(|(_, _, words)| {
                 spoken.iter().filter(|word| words.contains(*word)).count() as f32 >= ECHO_SHARE * spoken.len() as f32
             })
@@ -130,7 +164,7 @@ pub fn realign(live: &[Live], heard: Vec<Heard>, separated: bool) -> Option<Tran
         let at = line.channel.min(1);
         let line = match carry[at].take() {
             Some(short) if short.speaker == line.speaker && line.start_ms.saturating_sub(short.end_ms) <= JOIN_GAP_MS => {
-                Line { start_ms: short.start_ms, text: format!("{} {}", short.text, line.text), ..line }
+                Line { start_ms: short.start_ms, text: sew(&short.text, &line.text), ..line }
             }
             Some(short) => {
                 joined.push(short);
@@ -191,7 +225,7 @@ mod tests {
     }
 
     fn heard(channel: usize, span: (u64, u64), text: &str, diarized: Option<&str>) -> Heard {
-        Heard { channel, start_ms: span.0, end_ms: span.1, text: text.to_owned(), diarized: diarized.map(str::to_owned) }
+        Heard { channel, start_ms: span.0, end_ms: span.1, text: text.to_owned(), diarized: diarized.map(str::to_owned), mine: None }
     }
 
     #[test]
@@ -262,6 +296,67 @@ mod tests {
         assert!(realign(&old, vec![], false).is_none());
         assert!(realign(&old, vec![heard(1, (5000, 9000), "solo esto", None)], false).is_none());
         assert!(realign(&[], vec![heard(1, (0, 1000), "algo nuevo que decir", None)], false).is_some(), "a meeting with no live text takes the pass");
+    }
+
+    #[test]
+    fn a_fifth_of_a_long_text_is_lost_speech_and_a_few_words_are_not() {
+        // A third of a long meeting is missing: over half was heard, and the live text still holds more.
+        assert!(lost(200, 300));
+        assert!(!lost(270, 300), "two readings of the same audio never agree on every word");
+        assert!(!lost(20, 30), "ten words of a short one");
+        assert!(lost(14, 30) && lost(0, 1) && lost(0, 0));
+        assert!(!lost(400, 300));
+    }
+
+    #[test]
+    fn a_pass_that_lost_the_words_of_one_channel_keeps_the_live_text() {
+        let long = |channel, id: u64| Live { words: 20, ..live(id, channel, (id * 5000, id * 5000 + 4000), if channel == 0 { "you" } else { "v1" }, false) };
+        let old = vec![long(0, 1), long(1, 2), long(1, 3), long(1, 4), long(1, 5)];
+        let all = |channel, id: u64| heard(channel, (id * 5000, id * 5000 + 4000), &"palabra ".repeat(20), None);
+        assert!(realign(&old, vec![all(0, 1), all(1, 2), all(1, 3), all(1, 4), all(1, 5)], false).is_some());
+        // The meeting is whole, so the total is fine, but the person's own words are gone.
+        assert!(realign(&old, vec![all(1, 2), all(1, 3), all(1, 4), all(1, 5)], false).is_none());
+    }
+
+    #[test]
+    fn a_microphone_line_that_the_live_text_missed_is_yours_only_when_it_sounds_like_you() {
+        let old = [live(1, 0, (0, 2000), "you", false), live(2, 1, (20_000, 26_000), "v1", false)];
+        let mine = |span, text: &str, mine| Heard { mine, ..heard(0, span, text, None) };
+        let pass = vec![
+            mine((0, 2000), "buenos días a todo el equipo", None),
+            mine((2300, 4000), "sigo con lo que estaba diciendo", None),
+            mine((8000, 10_000), "una voz baja del fondo de la sala", None),
+            mine((12_000, 14_000), "otra persona que se sienta lejos", Some(false)),
+            mine((16_000, 18_000), "esto lo digo yo muy bajito", Some(true)),
+            heard(1, (20_000, 26_000), "vale perfecto entonces lo cerramos mañana", Some("v1")),
+            // A leaked reply that the live text did not hear, and a word of the person that the meeting did not say.
+            mine((20_200, 20_900), "Vale, perfecto.", None),
+            mine((24_000, 24_500), "Claro.", Some(true)),
+        ];
+        let done = realign(&old, pass, false).unwrap();
+        let who = |text: &str| done.segments.iter().find(|line| line.text.contains(text)).map(|line| line.speaker.as_deref());
+        assert_eq!(who("buenos"), Some(Some("you")));
+        assert_eq!(who("sigo"), Some(Some("you")), "it goes on with the line before it");
+        assert_eq!(who("fondo"), Some(None));
+        assert_eq!(who("lejos"), Some(None));
+        assert_eq!(who("bajito"), Some(Some("you")));
+        assert_eq!(who("Vale, perfecto."), None, "the echo of the meeting goes");
+        assert_eq!(who("Claro"), Some(Some("you")));
+    }
+
+    #[test]
+    fn a_japanese_line_is_counted_by_its_letters() {
+        let old = [live(1, 1, (0, 5000), "v1", false), live(2, 0, (6000, 9000), "you", false)];
+        let pass = vec![
+            heard(1, (0, 5000), "来週の会議は火曜日に始めます", Some("v1")),
+            // The microphone caught the speakers.
+            heard(0, (200, 4800), "来週の会議は火曜日に始めます。", None),
+            heard(0, (6000, 6400), "はい", None),
+            heard(0, (6600, 9000), "それで大丈夫だと思います", None),
+        ];
+        let done = realign(&old, pass, false).unwrap();
+        let texts: Vec<&str> = done.segments.iter().map(|segment| segment.text.as_str()).collect();
+        assert_eq!(texts, ["来週の会議は火曜日に始めます", "はいそれで大丈夫だと思います"]);
     }
 
     #[test]

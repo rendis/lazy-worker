@@ -532,6 +532,10 @@ pub enum Request {
     PollMeetingPlanSignIn,
     /// Asks each signed-in plan how much of it is left, unless it was asked less than a minute ago, and answers the plans.
     RefreshMeetingPlanUsage,
+    /// Opens a terminal of the person with Anthropic's installer, when Claude Code is missing, and its sign-in.
+    ConnectMeetingClaude,
+    /// Asks Claude Code whether it is installed and signed in, and answers the plans. Summaries that waited for it go on.
+    CheckMeetingClaude,
     SignOutMeetingPlan { plan: meetings::settings::Plan },
     /// "Actualizar resumen": updates the running summary of a meeting that runs, or writes the final one again.
     UpdateMeetingSummary { id: String },

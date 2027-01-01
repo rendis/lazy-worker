@@ -16,8 +16,8 @@ use std::{path::PathBuf, time::Instant};
 
 #[test]
 #[ignore = "runs the real models, alone: npm run test:models"]
-fn tinyasr_reads_english_spanish_and_mixed_speech() {
-    let folder = Folder(crate::test_support::fresh_path("lw-models-tinyasr"));
+fn the_model_reads_english_spanish_and_mixed_speech() {
+    let folder = Folder(crate::test_support::fresh_path("lw-models-speech"));
     let Some(store) = models(&folder.0) else {
         return;
     };
@@ -35,21 +35,46 @@ fn tinyasr_reads_english_spanish_and_mixed_speech() {
             &chunks(&samples),
         );
         eprintln!(
-            "TinyASR, {code}: WER {:.1}%, RTF {speed:.3}",
+            "{code}: WER {:.1}%, RTF {speed:.3}",
             error * 100.0
         );
         assert!(
             error < 0.2,
-            "TinyASR, {code}: WER {:.1}%, RTF {speed:.3}",
+            "{code}: WER {:.1}%, RTF {speed:.3}",
             error * 100.0
         );
     }
 }
 
 #[test]
+#[ignore = "runs the real models, alone: npm run test:models"]
+fn two_people_who_speak_each_their_language_in_short_turns_keep_it() {
+    let folder = Folder(crate::test_support::fresh_path("lw-models-turns"));
+    let Some(store) = models(&folder.0) else {
+        return;
+    };
+    let mut session = crate::platform::system().transcriber.open(store.open().unwrap()).unwrap();
+    let turns = |name| -> Vec<Vec<f32>> {
+        clip(name).0.chunks_exact(SAMPLE_RATE as usize * 5 / 2).map(<[f32]>::to_vec).collect()
+    };
+    let (spanish, english) = (turns("smoke-es"), turns("smoke-en"));
+    let mut heard = Vec::new();
+    for (you, others) in spanish.iter().zip(&english) {
+        for (source, samples) in [(0, you), (1, others)] {
+            heard.extend(session.hear(samples, Language::Auto, source, false).unwrap().phrases.into_iter().map(|phrase| (source, phrase.language, phrase.text)));
+        }
+    }
+    eprintln!("TURNS {heard:#?}");
+    assert!(heard.len() >= 10);
+    for (source, language, text) in heard {
+        assert_eq!(language.as_deref(), Some(["es", "en"][source as usize]), "{text}");
+    }
+}
+
+#[test]
 #[ignore = "compares real model WER and speed on pinned AMI and VoxPopuli speech"]
 fn compare_chunking_on_public_meeting_speech() {
-    let folder = Folder(crate::test_support::fresh_path("lw-models-tinyasr-corpus"));
+    let folder = Folder(crate::test_support::fresh_path("lw-models-speech-corpus"));
     let Some(store) = models(&folder.0) else {
         return;
     };
@@ -72,7 +97,7 @@ fn compare_chunking_on_public_meeting_speech() {
         ] {
             let (error, speed) = read(&store, language, &samples, &reference, &blocks);
             eprintln!(
-                "{name}, TinyASR, {cut}: WER {:.1}%, RTF {speed:.3}",
+                "{name}, {cut}: WER {:.1}%, RTF {speed:.3}",
                 error * 100.0
             );
         }
@@ -94,7 +119,7 @@ fn read(
         .open(files)
         .expect("the sandboxed model helper starts");
     assert!(session
-        .hear(&vec![0.0; SAMPLE_RATE as usize], language, true, "")
+        .hear(&vec![0.0; SAMPLE_RATE as usize], language, 1, true)
         .unwrap()
         .phrases
         .is_empty());
@@ -105,7 +130,7 @@ fn read(
     for chunk in blocks {
         let started = Instant::now();
         let heard = session
-            .hear(&chunk.samples, language, false, "")
+            .hear(&chunk.samples, language, 1, false)
             .expect("the helper reads the chunk");
         latencies.push(started.elapsed());
         let clip_ms = chunk.samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE);

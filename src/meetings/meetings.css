@@ -73,7 +73,7 @@
 /* The window that picks the engine (`src/meetings-engine.ts`): the catalog of Proxy, a form, and the code of
    a sign-in. It uses the window, the chips and the rows of the app; only what they do not have is here. */
 .meetings-engine-window { grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); height: auto; max-height: 100%; }
-.log-window header #meetings-engine-back { margin-inline-start: 0; }
+.log-window header :is(#meetings-engine-back, #meetings-pick-back) { margin-inline-start: 0; }
 .meetings-engine-body { display: grid; align-content: start; gap: 4px; min-height: 0; padding-inline-end: 2px; overflow: hidden auto; }
 .meetings-engine-about { margin: 0 0 4px; }
 .meetings-group-head { display: flex; align-items: baseline; gap: 10px; margin: 12px 2px 2px; }
@@ -565,6 +565,29 @@
 .meetings-pick-end > svg { width: 17px; height: 17px; }
 .meetings-pick-action { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-s); font-weight: 600; white-space: nowrap; }
 .meetings-pick-action > svg { width: 14px; height: 14px; }
+
+/* Claude Code in the window of the list (`claude-code.ts`): the two steps that it needs, or its three models. */
+.claude-view { display: grid; gap: var(--space-m); }
+.claude-view[hidden] { display: none; }
+.claude-view p, .claude-view h3 { margin: 0; }
+.claude-steps { display: grid; gap: var(--space-s); margin: 0; padding: 0; list-style: none; }
+.claude-steps li { display: flex; align-items: center; gap: var(--space-m); min-height: 32px; }
+.claude-steps li[data-state="next"] { color: var(--secondary); }
+.claude-steps li[data-state="now"] { font-weight: 620; }
+.claude-step-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.claude-step-mark .lucide { width: 14px; height: 14px; }
+.claude-steps li[data-state="done"] .claude-step-mark { border-color: transparent; color: var(--online); }
+.claude-steps .lucide-loader-circle { animation: spin 1s linear infinite; }
+.claude-connected, .claude-private { display: flex; align-items: center; gap: var(--space-s); }
+.claude-connected .lucide { width: 16px; height: 16px; color: var(--online); }
+.claude-private .lucide { flex: none; width: 14px; height: 14px; }
+.claude-model { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.claude-model:last-child { border-bottom: 0; }
+.claude-model-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-s); }
+.claude-model-name strong { font-weight: 600; }
+.claude-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-m); }
+.claude-foot > .claude-private { flex: 1 1 auto; }
+@media (prefers-reduced-motion: reduce) { .claude-steps .lucide-loader-circle { animation: none; } }
 
 /* The status of Meetings in the header of the library (`meeting-readiness.ts`): a chip with a dot and its words, amber
    while it prepares or waits, plain while nobody writes the summaries yet, green for a moment once ready. A press opens the table of jobs. */

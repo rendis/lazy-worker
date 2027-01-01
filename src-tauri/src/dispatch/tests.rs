@@ -533,6 +533,8 @@ fn a_device_reads_meetings_with_their_capability_and_everything_else_stays_local
         json!({"command": "openMeetingPlanPage", "args": {"plan": "copilot"}}),
         json!({"command": "cancelMeetingPlanSignIn"}),
         json!({"command": "pollMeetingPlanSignIn"}),
+        json!({"command": "connectMeetingClaude"}),
+        json!({"command": "checkMeetingClaude"}),
         json!({"command": "signOutMeetingPlan", "args": {"plan": "copilot"}}),
         json!({"command": "updateMeetingSummary", "args": {"id": "m1"}}),
         json!({"command": "setMeetingLiveFormat", "args": {"on": true}}),

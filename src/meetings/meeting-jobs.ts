@@ -8,15 +8,16 @@ import { anyIcon } from "../ui/cards";
 import { collapse, disclosure, fill, h, icon, labels, setText } from "../ui/dom";
 import { moreMenu, type MenuChoice } from "../ui/menus";
 import { modelName } from "../ui/model-picker";
-import { setHidden, spotlight } from "../ui/motion";
+import { hideNow, setHidden, spotlight } from "../ui/motion";
 import { actionButton, confirmCard, iconButton, infoTip, progressBar, switchControl, textField } from "../ui/ui";
 import { mountWindow } from "../ui/windows";
 import { summariesChosen } from "../bridge/meeting-summaries";
 import { needs, progressOf, setSlot } from "./meeting-readiness";
 import { OWN_SERVERS, planGlyph } from "./meetings-engine";
+import { claudeNote, claudeWay, mountClaudeView } from "./claude-code";
 import { modelInUse } from "./meeting-models";
 import { effortWord, isLow, planName, usageText } from "./meeting-plans";
-import { roleFlag, roleProblem, withoutModel } from "./meeting-roles";
+import { asksSignIn, claudeAsk, planSignedOut, roleFlag, roleProblem, withoutModel } from "./meeting-roles";
 
 /** A job of Meetings: one row of the table, whatever does it. A new job is one more row. */
 export type Job = "speech" | "voices" | "format" | "summary" | "slides" | "search";
@@ -35,6 +36,10 @@ type Host = {
   /** Uses an engine for the formatting and the summary. A server used for the first time asks its model in its window. */
   useEngine(engine: MeetingEngine | { kind: "provider"; server: string }, from: HTMLElement): void;
   signIn(from: HTMLElement, plan: MeetingPlan): void;
+  /** Claude Code writes the summaries, with this model or the one it has. `asked`: the person chose who writes them, so they turn on. */
+  useClaude(model: string | undefined, asked: boolean): void;
+  /** Asks Claude Code whether it is installed and signed in; the state follows. */
+  checkClaude(): Promise<void>;
   /** Opens the models of a plan that is signed in: which one writes, and with how much effort. */
   chooseModels(from: HTMLElement, plan: MeetingPlan): void;
   /** Opens the models page on a job: live text, summaries, or slides. */
@@ -57,7 +62,9 @@ type Status = "idle" | "missing" | "downloading" | "paused" | "ready";
  * the window that opens by itself the first time, from the status of the library and from every notice that something is
  * missing, and the first block of the settings. The summary picker also opens from the library.
  */
-export function mountJobs(host: Host) {
+export function mountJobs(given: Host) {
+  // Claude Code connects in the window of the list, every other plan in its own.
+  const host: Host = { ...given, signIn: (from, plan) => (plan === "claude" ? picker.openClaude(from) : given.signIn(from, plan)) };
   // The page of the models takes the whole view: the table and its list close before it opens.
   const windowHost: Host = {
     ...host,
@@ -88,6 +95,8 @@ export function mountJobs(host: Host) {
     },
     /** Opens the summary picker without the table behind it. */
     pick: picker.open,
+    /** Opens the window on Claude Code: what it needs to write the summaries, or its models. */
+    claude: picker.openClaude,
     /** Lights the row of a job in the settings. */
     show: (job: Job) => inSettings.show(job),
     isOpen: () => dialog.isOpen(),
@@ -161,7 +170,7 @@ function table(host: Host, pick: (from: HTMLElement) => void, layout: "full" | "
     const run = h("span", { class: "meetings-job-run meetings-fade" }, h("span", { class: "meetings-stack" }, pause.root, resume.root), cancel.root);
 
     /** Delete of each model of this job that is here, with what stops working without it. */
-    // What offers no choice (TinyASR, Voices, search) is never deleted here: the app would download it again.
+    // What offers no choice (speech, Voices, search) is never deleted here: the app would download it again.
     const deletes = (): MenuChoice[] => spec.all().filter(kind => models()?.[kind]?.status === "ready").map((kind, _, here) => {
       const model = models()![kind]!;
       const consequence = spec.active().includes(kind) ? "jobsDeleteUsed" : "jobsDeleteUnused";
@@ -272,7 +281,7 @@ function table(host: Host, pick: (from: HTMLElement) => void, layout: "full" | "
     const choose = actionButton({ icon: "sliders-horizontal", label: words, onClick: () => {
       const { engine } = settings()[role];
       // A plan whose sign-in ended asks for it again where the person is, without a list in between.
-      if (problem() === "problemSignedOut" && engine.kind === "plan") host.signIn(choose, engine.plan);
+      if (asksSignIn(problem()) && engine.kind === "plan") host.signIn(choose, engine.plan);
       else if (role === "summary" && !has()) pick(choose);
       else host.chooseRole(role, choose);
     } });
@@ -302,12 +311,12 @@ function table(host: Host, pick: (from: HTMLElement) => void, layout: "full" | "
       control: h("span", { class: "meetings-job-controls" }, choose, power.root),
       endAction: remove.root,
       draw: () => {
-        const signedOut = problem() === "problemSignedOut";
+        const signedOut = asksSignIn(problem());
         const waits = on() && !has();
         power.input.checked = on();
         power.input.disabled = !host.enabled();
         power.input.setAttribute("aria-label", t(spec.title));
-        setText(words, t(signedOut ? "meetingsPlanSignIn" : has() ? "jobsChange" : "statusChoose"));
+        setText(words, t(signedOut ? claudeAsk(problem()) ?? "meetingsPlanSignIn" : has() ? "jobsChange" : "statusChoose"));
         choose.toggleAttribute("data-attention", signedOut || waits);
         choose.disabled = !host.enabled();
         entry.root.toggleAttribute("data-unset", waits || Boolean(problem()));
@@ -479,8 +488,31 @@ function mountPicker(host: Host) {
   const title = document.getElementById("meetings-pick-title")!;
   const filter = textField({ class: "meetings-pick-filter", attributes: { type: "search" } }) as HTMLInputElement;
   const listBox = h("div", { class: "meetings-pick-list", role: "radiogroup" });
-  body.append(filter, listBox);
-  const dialog = mountWindow(shell, document.getElementById("meetings-pick-close") ?? undefined);
+  const back = document.getElementById("meetings-pick-back") as HTMLButtonElement;
+  /** The list, or Claude Code in its place. */
+  let view: "list" | "claude" = "list";
+  /** Claude Code was opened from the list, so Back has a list to return to. */
+  let fromList = false;
+  const claude = mountClaudeView({
+    translate: t,
+    state: () => host.state()?.plans.claude,
+    engine: () => settings().summary.engine,
+    suggested: () => host.state()?.suggested.summary.claude ?? "sonnet",
+    enabled: host.enabled,
+    use: model => host.useClaude(model, fromList),
+    check: host.checkClaude,
+    changed: () => render(),
+    done: () => dialog.close(),
+    refreshIcons: host.refreshIcons,
+    fail: host.fail,
+  });
+  hideNow(claude.root, true);
+  body.append(filter, listBox, claude.root);
+  const dialog = mountWindow(shell, document.getElementById("meetings-pick-close") ?? undefined, {
+    escape: () => (view === "claude" && fromList ? (showList(), true) : false),
+    onClose: () => claude.hide(),
+  });
+  back.addEventListener("click", () => showList());
   filter.addEventListener("input", () => render());
 
   /** What was chosen when the list opened: the list closes once that changes. */
@@ -489,14 +521,66 @@ function mountPicker(host: Host) {
   const settings = () => host.settings();
   const choice = () => JSON.stringify(settings().summary.engine) + summariesChosen(settings());
 
+  function showList(): void {
+    view = "list";
+    claude.hide();
+    // A choice made in the other view is known: coming back does not close the list.
+    before = choice();
+    hideNow(claude.root, true);
+    hideNow(listBox, false);
+    render();
+    listBox.querySelector<HTMLElement>('[data-option="claude"]')?.focus({ preventScroll: true });
+  }
+
+  /** `named`: the button that led here said what is missing (Install, or Sign in). */
+  function showClaude(named: boolean): void {
+    view = "claude";
+    hideNow(filter, true);
+    hideNow(listBox, true);
+    hideNow(claude.root, false);
+    claude.show(named);
+    render();
+    claude.root.querySelector<HTMLElement>("[data-claude='done'], [data-claude='terminal']")?.focus({ preventScroll: true });
+  }
+
+  /** The title of the window and its icon follow the view. */
+  function heading(words: Message, glyph: string): void {
+    setText(title, t(words));
+    const lead = shell.querySelector<HTMLElement>("header > :is(svg, i[data-lucide], .brand-icon)");
+    if (lead && shell.dataset.glyph !== glyph) {
+      shell.dataset.glyph = glyph;
+      lead.replaceWith(anyIcon(glyph));
+      host.refreshIcons();
+    }
+    hideNow(back, !(view === "claude" && fromList));
+    back.setAttribute("aria-label", t("meetingsEngineBack"));
+  }
+
+  /** Claude Code goes first once it is ready: nothing to install and nothing to sign in to. */
+  function claudeOption(): Option {
+    const mine = host.state()!.plans.claude;
+    const engine = settings().summary.engine;
+    const on = engine.kind === "plan" && engine.plan === "claude" && !planSignedOut(host.state(), "claude");
+    const way = claudeWay(mine);
+    return {
+      id: "claude", group: "jobsGroupAccount", glyph: planGlyph.claude, name: planName("claude", t),
+      note: on ? [t(mine.pays ? "claudePays" : "meetingsPlanConnected"), modelName(modelInUse("summary", engine, host.state()?.suggested))].join(" · ") : claudeNote(mine, t),
+      tags: mine.signedIn && !on ? [{ text: t("jobsReadyPlain"), tone: "good" }] : [], chosen: on,
+      end: t(mine.signedIn ? "claudeUse" : way.word), endIcon: mine.signedIn ? "arrow-right" : way.glyph,
+      pick: () => {
+        fromList = true;
+        showClaude(true);
+      },
+    };
+  }
+
   function summaryOptions(): Option[] {
     const state = host.state();
     if (!state) return [];
     const engine = settings().summary.engine;
     const options: Option[] = [];
-    for (const plan of Object.keys(state.plans) as MeetingPlan[]) {
+    for (const plan of ["chatgpt", "copilot"] as const) {
       const mine = state.plans[plan];
-      if (!mine) continue;
       const on = engine.kind === "plan" && engine.plan === plan;
       options.push({
         id: plan, group: "jobsGroupAccount", glyph: planGlyph[plan], name: planName(plan, t),
@@ -513,6 +597,8 @@ function mountPicker(host: Host) {
         },
       });
     }
+    if (state.plans.claude.signedIn) options.unshift(claudeOption());
+    else options.push(claudeOption());
     // A server of AI apps, in its group: one on this device (Ollama, LM Studio) runs the model that the person loads there.
     const servers = host.servers().filter(host.usable);
     const serverOption = (server: ProviderServerState, group: Message): Option => {
@@ -543,6 +629,11 @@ function mountPicker(host: Host) {
 
   function render(): void {
     if (!dialog.isOpen()) return;
+    if (view === "claude") {
+      heading(claude.title(), planGlyph.claude);
+      claude.render();
+      return;
+    }
     // The choice was saved: the list has done its job. It waits a moment, so a window over it closes first.
     if (choice() !== before) {
       before = choice();
@@ -551,7 +642,7 @@ function mountPicker(host: Host) {
     const every = summaryOptions();
     const typed = filter.value.trim().toLowerCase();
     const options = typed ? every.filter(option => option.name.toLowerCase().includes(typed)) : every;
-    setText(title, t("jobsPickSummary"));
+    heading("jobsPickSummary", "list-checks");
     filter.placeholder = t("jobsPickFilter");
     filter.setAttribute("aria-label", t("jobsPickFilter"));
     // A short list needs no search: it comes once a job has more options than fit in view.
@@ -587,9 +678,20 @@ function mountPicker(host: Host) {
     open(from: HTMLElement): void {
       filter.value = "";
       drawn = "";
+      view = "list";
+      fromList = false;
+      hideNow(claude.root, true);
+      hideNow(listBox, false);
       before = choice();
       dialog.open(from);
       render();
+      // The list says at once what it knows, and what Claude Code needs as soon as the program answers.
+      void host.checkClaude().catch(() => {});
+    },
+    openClaude(from: HTMLElement, named = true): void {
+      fromList = false;
+      dialog.open(from);
+      showClaude(named);
     },
     render,
     retranslate(): void { drawn = ""; render(); },

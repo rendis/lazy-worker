@@ -4,7 +4,8 @@
 //!   untrusted part between `<<<` and `>>>`, which the instructions call data. It only ever gets transcript text, never
 //!   audio or a picture.
 //! - `chat`: the calls to a service over HTTPS, from this app through `upstream::client`, directly or through the
-//!   Pass-through of a paired device (`Output::Device`) or a hub (`Output::Hub`, direct or bridged). No engine program is run.
+//!   Pass-through of a paired device (`Output::Device`) or a hub (`Output::Hub`, direct or bridged).
+//! - `claude`: Claude Code, the one engine that is a program: the person's own, run for one summary at a time.
 //! - `plans`: the sign-in of a plan (ChatGPT, Copilot) and its tokens, kept in the Keychain and renewed by themselves.
 //! - `spend`: what the calls of a meeting used (calls, tokens, credits), told to the caller of `Engines::run_metered`.
 //! - `usage`: how much of a plan is left, as its service says it, and `Settings::plan_limit`: what to do when little is.
@@ -14,6 +15,7 @@
 //!   nothing here runs it or follows it.
 
 pub mod chat;
+pub mod claude;
 pub mod effort;
 pub mod own;
 pub mod plans;
@@ -226,6 +228,7 @@ pub struct Engines {
     /// Starts the person's own model server when it does not run (`own`).
     model_servers: Arc<dyn crate::platform::ModelServers>,
     plans: Arc<plans::Plans>,
+    claude: Arc<claude::Claude>,
     /// The engine of `Choice::Test`: a function of the prompt, in place of a service.
     #[cfg(test)]
     test: Mutex<Option<Arc<dyn Writer>>>,
@@ -295,10 +298,20 @@ pub struct Tested {
 
 impl Engines {
     pub fn new(secrets: Arc<dyn SecretStore>, plans: Arc<plans::Plans>, model_servers: Arc<dyn crate::platform::ModelServers>) -> Arc<Self> {
+        #[cfg(not(test))]
+        let claude = claude::Claude::new(crate::platform::jobs(), crate::platform::user_session());
+        // A test never runs the program of the person.
+        #[cfg(test)]
+        let claude = claude::Claude::new(Arc::new(crate::platform::fake::Jobs::default()), Arc::new(crate::platform::fake::UserSession::default()));
+        Self::with(secrets, plans, model_servers, claude)
+    }
+
+    fn with(secrets: Arc<dyn SecretStore>, plans: Arc<plans::Plans>, model_servers: Arc<dyn crate::platform::ModelServers>, claude: Arc<claude::Claude>) -> Arc<Self> {
         let engines = Arc::new(Self {
             secrets,
             model_servers,
             plans,
+            claude,
             #[cfg(test)]
             test: Mutex::new(None),
             source: Mutex::new(Source::default()),
@@ -364,6 +377,33 @@ impl Engines {
         &self.plans
     }
 
+    pub fn claude(&self) -> &Arc<claude::Claude> {
+        &self.claude
+    }
+
+    /// What the views know of the plans, as of the last reads.
+    pub fn plans_state(&self) -> plans::PlansState {
+        plans::PlansState { claude: self.claude.state(), ..self.plans.state() }
+    }
+
+    /// Whether the summaries wait for Claude Code: for the person to sign in, or for its plan to have room again. The other
+    /// plans say it with a call that fails.
+    pub fn waits_for_claude(&self, engine: &Choice) -> bool {
+        matches!(engine, Choice::Plan { plan: Plan::Claude, model } if self.claude.signed_out() || self.claude.limited(model.as_deref().unwrap_or(claude::SUGGESTED)))
+    }
+
+    /// Whether this engine writes one summary at a time, so the ones that wait start one after another.
+    pub fn one_at_a_time(engine: &Choice) -> bool {
+        matches!(engine, Choice::Plan { plan: Plan::Claude, .. })
+    }
+
+    /// Asks Claude Code whether its session still stands, while it writes the summaries.
+    pub fn watch_claude(&self) {
+        if matches!((self.source().settings)().summary.engine, Choice::Plan { plan: Plan::Claude, .. }) {
+            self.claude.check(if self.claude.signed_out() { Duration::ZERO } else { USAGE_AGE });
+        }
+    }
+
     fn source(&self) -> Source {
         self.source.lock().unwrap().clone()
     }
@@ -380,6 +420,10 @@ impl Engines {
                 let place = match plan {
                     Plan::Chatgpt => chat::Place::Chatgpt,
                     Plan::Copilot => chat::Place::Copilot,
+                    Plan::Claude => {
+                        let model = model.clone().unwrap_or_else(|| claude::SUGGESTED.to_owned());
+                        return Ok(Box::new(claude::Call { claude: self.claude.clone(), model, effort, route: proxy()? }));
+                    }
                 };
                 let model = self.plan_model(*plan, model.as_deref(), role);
                 Ok(Box::new(chat::Chat::plan(self.plans.clone(), *plan, place, &model, proxy()?, effort)))
@@ -510,7 +554,12 @@ impl Engines {
             Choice::Plan { plan, model } => {
                 let model = self.plan_model(*plan, model.as_deref(), role);
                 let cost = (*plan == Plan::Copilot).then(|| self.plan_list(*plan).into_iter().find(|entry| entry.id == model).and_then(|entry| entry.cost)).flatten();
-                (if *plan == Plan::Copilot { "copilot" } else { "chatgpt" }.into(), model, cost)
+                let name = match plan {
+                    Plan::Chatgpt => "chatgpt",
+                    Plan::Copilot => "copilot",
+                    Plan::Claude => "claude",
+                };
+                (name.into(), model, cost)
             }
             Choice::Provider { server, model, .. } => {
                 let name = (source.servers)().into_iter().find(|candidate| candidate.id == *server).map_or_else(|| server.clone(), |found| found.name);
@@ -580,6 +629,9 @@ impl Engines {
     }
 
     fn usage_of(&self, source: &Source, settings: &Settings, plan: Plan, max_age: Duration) -> Option<usage::Usage> {
+        if plan == Plan::Claude {
+            return None;
+        }
         let route = match Self::open_exit(source, &settings.output) {
             Ok(route) => route,
             Err(_) => return self.plans.usage(plan),
@@ -641,6 +693,10 @@ impl Engines {
     /// The models that a plan or a provider server lists for this account, with the efforts each one takes. The service's
     /// own list: nothing here is a list of ours.
     pub fn list_models(&self, engine: &Choice) -> Result<Vec<effort::ModelChoice>, Code> {
+        // Claude Code has no list to ask for, so nothing needs the way out.
+        if matches!(engine, Choice::Plan { plan: Plan::Claude, .. }) {
+            return Ok(claude::models());
+        }
         let source = self.source();
         let settings = (source.settings)();
         let listed = match engine {

@@ -42,7 +42,7 @@ pub mod people;
 pub mod prompt;
 
 use super::{
-    engine::{Engines, Prompt, Tokens, Writer, EXIT_OFFLINE, TOO_LONG, TRUNCATED, UNSET},
+    engine::{claude::LIMIT, Engines, Prompt, Tokens, Writer, EXIT_OFFLINE, SIGNED_OUT, TOO_LONG, TRUNCATED, UNSET},
     export::Language,
     organize::Organizer,
     settings::{Engine as Choice, Profile, Role, Settings, SummaryLanguage},
@@ -187,6 +187,8 @@ struct Live {
     /// The final summary of the ended meeting is over (written or failed): only formatting is left, so the person may ask for
     /// the summary again.
     finalized: bool,
+    /// The final summary keeps its flag and is written later (`resume`), so the end pass does not write it too.
+    waits: bool,
     incomplete: bool,
     /// The person deleted the meeting or kept only its summary (`Summaries::let_go`): its lines are gone from here, and
     /// nothing more is sent or written.
@@ -231,6 +233,7 @@ impl Default for Live {
             improving: false,
             generation: 0,
             finalized: false,
+            waits: false,
             incomplete: false,
             gone: false,
             replaced: false,
@@ -275,6 +278,8 @@ pub struct Summaries {
     /// Meetings already tried by `resume` in this run: `(summary_tried, format_tried)`, so a meeting formatted while
     /// summary was `Unset` does not spin every 60s, yet still summarizes as soon as a summary engine is chosen.
     resumed: Mutex<HashMap<String, (bool, bool)>>,
+    /// One look of `resume` at a time: two at once would both start a summary of an engine that writes one.
+    resuming: Mutex<()>,
     /// The trial summaries ("Guardarlo como prueba"), by meeting, in memory only.
     trials: Mutex<HashMap<String, Trial>>,
     organizer: Arc<Organizer>,
@@ -317,6 +322,7 @@ impl Summaries {
             tracks: Mutex::default(),
             busy: Mutex::default(),
             resumed: Mutex::default(),
+            resuming: Mutex::default(),
             trials: Mutex::default(),
             organizer: Organizer::new(engines, vault),
         })
@@ -379,9 +385,13 @@ impl Summaries {
     /// could not clear its flag), never for a meeting that a worker or a summary asked again holds (`busy`), and once per
     /// meeting per launch (`resumed`). A meeting that ended with no engine chosen waits with its flag, and nothing is tried
     /// until the person chooses one: then its summary is written. The app calls it each minute, and when an engine is chosen.
+    /// An engine that writes one summary at a time gets one meeting, and the next when it is written (`work`): the ones in
+    /// line hold nothing, so the vault can lock between two.
     pub fn resume(self: &Arc<Self>) {
+        let _one_look = self.resuming.lock().unwrap();
         let settings = self.settings();
-        let can_summarize = settings.summaries_enabled && settings.summary.engine != Choice::Unset;
+        // While Claude Code waits for the person to sign in, or for its plan, its summaries wait too, and nothing is tried.
+        let can_summarize = settings.summaries_enabled && settings.summary.engine != Choice::Unset && !self.engines.waits_for_claude(&settings.summary.engine);
         let can_format = settings.format_enabled && settings.format.engine != Choice::Unset;
         if self.vault.is_locked() || !self.vault.takes_writes() || (!can_summarize && !can_format) {
             return;
@@ -406,9 +416,14 @@ impl Summaries {
         if (!need_summary && !need_format) || (leaves && self.engines.exit().is_err()) {
             return;
         }
+        let in_line = can_summarize && Engines::one_at_a_time(&settings.summary.engine);
+        let mut writes = in_line && self.tracks.lock().unwrap().values().any(|track| {
+            let state = track.state.lock().unwrap();
+            state.resumed && state.final_pending && !state.finalized
+        });
         for (meeting, final_pending) in unfinished {
             let (want_summary, want_format) = passes(&self.resumed.lock().unwrap(), &meeting, final_pending);
-            if !want_summary && !want_format {
+            if (!want_summary && !want_format) || (want_summary && writes) {
                 continue;
             }
             let track = Arc::new(Track::default());
@@ -460,6 +475,8 @@ impl Summaries {
             if thread::Builder::new().name("meeting-summary".into()).spawn(move || this.work(&name, &track, guard)).is_err() {
                 self.tracks.lock().unwrap().remove(&meeting);
                 self.busy.lock().unwrap().remove(&meeting);
+            } else {
+                writes |= in_line && run_summary;
             }
         }
     }
@@ -868,6 +885,15 @@ impl Summaries {
             }
         }
         self.tracks.lock().unwrap().remove(meeting);
+        drop(guard);
+        // The next one in line, unless the vault waited for this one to lock.
+        let written = {
+            let state = track.state.lock().unwrap();
+            state.resumed && state.final_ok
+        };
+        if written && Engines::one_at_a_time(&self.settings().summary.engine) && !self.vault.lock_waits() {
+            self.resume();
+        }
     }
 
     /// The final summary, its title and the classification, from the live text that the vault holds now (whole: the end pass
@@ -918,7 +944,23 @@ impl Summaries {
                         if let Some(entry) = self.resumed.lock().unwrap().get_mut(meeting) {
                             entry.0 = false;
                         }
-                        track.state.lock().unwrap().finalized = true;
+                        let mut state = track.state.lock().unwrap();
+                        (state.finalized, state.waits) = (true, true);
+                        return;
+                    }
+                    // The session of Claude Code ended, or its plan has no room left: the summary waits for the person to sign in, or for
+                    // the plan, and the banner says it once.
+                    Err(code @ (SIGNED_OUT | LIMIT)) if matches!(settings.summary.engine, Choice::Plan { plan: crate::meetings::settings::Plan::Claude, .. }) => {
+                        if resumed {
+                            self.state(meeting, "final", "failed", Some(code));
+                        } else {
+                            self.failed(meeting, "final", code, Some(track));
+                        }
+                        if let Some(entry) = self.resumed.lock().unwrap().get_mut(meeting) {
+                            entry.0 = false;
+                        }
+                        let mut state = track.state.lock().unwrap();
+                        (state.finalized, state.waits) = (true, true);
                         return;
                     }
                     Err(code) => self.failed(meeting, "final", code, Some(track)),
@@ -940,7 +982,7 @@ impl Summaries {
         }
         let (wanted, classify) = {
             let state = track.state.lock().unwrap();
-            (state.replaced && state.changed >= REDO_SHARE && !state.incomplete && !state.gone, !state.final_ok)
+            (state.replaced && state.changed >= REDO_SHARE && !state.waits && !state.incomplete && !state.gone, !state.final_ok)
         };
         if !wanted {
             return;

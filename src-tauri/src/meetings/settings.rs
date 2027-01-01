@@ -77,19 +77,22 @@ pub enum SpokenLanguage {
     Pair,
 }
 
-/// The languages supported by the TinyASR pack.
-pub const PAIRABLE: [&str; 4] = ["es", "en", "pt", "it"];
+/// The languages that the speech model writes and the app offers.
+pub const PAIRABLE: [&str; 9] = ["es", "en", "pt", "fr", "de", "it", "nl", "pl", "ja"];
 
 fn default_pair() -> [String; 2] {
     ["es".into(), "en".into()]
 }
 
-/// The plans that sign in inside the app (S5). A plan's token is not an official API.
+/// The plans of the person. ChatGPT and Copilot sign in inside the app (S5), with a token that is not an official API. Claude
+/// is the program of Anthropic with its own session (`engine::claude`), and writes only the summaries. An older build does not
+/// know it, so on disk it sits at the root of the preferences (`preferences::save`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Plan {
     Chatgpt,
     Copilot,
+    Claude,
 }
 
 /// The one AI engine that writes the summary. It only ever gets transcript text.
@@ -512,9 +515,9 @@ impl Settings {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.format.engine.validate()?;
-        self.summary.engine.validate()?;
-        self.slides.engine.validate()?;
+        for role in Role::ALL {
+            self.profile(role).engine.validate_for(role)?;
+        }
         if !self.known_pair() {
             return Err("saveFailed");
         }
@@ -569,10 +572,19 @@ impl Engine {
                 word(server)?;
                 name(model)?;
             }
+            Self::Plan { plan: Plan::Claude, model: Some(model) } if !super::engine::claude::known_model(model) => return Err("saveFailed"),
             Self::Plan { model: Some(model), .. } => name(model)?,
             _ => {}
         }
         Ok(())
+    }
+
+    /// `validate`, and that the engine can do the job: Claude Code writes the summaries only.
+    pub fn validate_for(&self, role: Role) -> Result<(), &'static str> {
+        if role != Role::Summary && matches!(self, Self::Plan { plan: Plan::Claude, .. }) {
+            return Err("saveFailed");
+        }
+        self.validate()
     }
 }
 
@@ -633,7 +645,7 @@ mod tests {
         assert!(value.get("liveSummaryMinutes").is_none());
         assert_eq!(serde_json::from_value::<Settings>(value).unwrap(), chosen);
         assert_eq!(chosen.validate(), Ok(()));
-        for pair in [json!(["pt", "fr"]), json!(["it"])] {
+        for pair in [json!(["pt", "ca"]), json!(["it"])] {
             let mut old: Settings = serde_json::from_value(json!({"spokenLanguage": "pair", "spokenPair": pair})).unwrap();
             assert_eq!(old.validate(), Err("saveFailed"));
             old.migrate();
