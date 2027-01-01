@@ -142,7 +142,9 @@ impl Model {
 
 /// Reads a chunk with `run`, which gives the text and whether the model came to the end of the audio. The limit is far over what
 /// 30 s of speech hold, so a reading that stops before the end repeated itself. Then each half is read alone, in the same
-/// language, which takes the model out of what it repeated. If a half cannot be read, what the first reading wrote stays.
+/// language, which takes the model out of what it repeated. Two halves that came to their end take the place of the first
+/// reading, also when they say less: what ran on may be long and never said. Otherwise the one that says more stays, and the
+/// first reading when a half cannot be read or nothing is heard in them.
 fn whole(samples: &[f32], mut run: impl FnMut(&[f32]) -> Option<(Recognition, bool)>) -> Option<Recognition> {
     let (first, done) = run(samples)?;
     if done || samples.len() < 2 * CLIP {
@@ -150,11 +152,12 @@ fn whole(samples: &[f32], mut run: impl FnMut(&[f32]) -> Option<(Recognition, bo
     }
     let middle = samples.len() / 2;
     let cut = quietest(samples, middle - CLIP / 2..middle + CLIP / 2);
-    let Some((mut read, _)) = run(&samples[..cut]) else { return Some(first) };
-    let Some((mut rest, _)) = run(&samples[cut..]) else { return Some(first) };
+    let Some((mut read, start_done)) = run(&samples[..cut]) else { return Some(first) };
+    let Some((mut rest, rest_done)) = run(&samples[cut..]) else { return Some(first) };
     rest.shift(cut as u64 * 1000 / u64::from(SAMPLE_RATE));
     read.join(rest);
-    Some(if read.text.chars().count() < first.text.chars().count() { first } else { read })
+    let ended = start_done && rest_done && !read.text.is_empty();
+    Some(if ended || read.text.chars().count() >= first.text.chars().count() { read } else { first })
 }
 
 /// The middle of the quietest `QUIET` of the samples that starts in `range`, or its start when there is none.
@@ -226,7 +229,11 @@ mod tests {
             if clip.len() == audio.len() { read("uno dos", false) } else if calls == 2 { read("uno", true) } else { None }
         });
         assert_eq!((kept.unwrap().text.as_str(), calls), ("uno dos", 3));
-        // Halves that say less than the first reading do not replace it, and a whole reading is not repeated.
+        // The first reading ran on with words that nobody said: the halves came to their end, so they stay, though shorter.
+        let ran_on = |done| whole(&audio, |clip| if clip.len() == audio.len() { read("uno dos tres cuatro cinco seis", false) } else { read("uno", done) }).unwrap().text;
+        assert_eq!(ran_on(true), "uno uno");
+        assert_eq!(ran_on(false), "uno dos tres cuatro cinco seis", "halves that were cut too prove nothing");
+        // Halves where nothing is heard do not replace the first reading, and a whole reading is not repeated.
         assert_eq!(whole(&audio, |clip| if clip.len() == audio.len() { read("uno dos", false) } else { read("", true) }).unwrap().text, "uno dos");
         assert_eq!(whole(&audio, |clip| (clip.len() == audio.len()).then(|| read("uno", true)).flatten()).unwrap().text, "uno");
         assert!(whole(&audio, |_| None).is_none(), "an engine that fails at once is a failure");
